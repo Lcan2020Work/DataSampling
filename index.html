@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1.0">
+  <title>CASE-1 · Optical Link Target / Sim Analyzer · CH 186150000</title>
+  <script>
+    /* 启动兜底：任何未捕获异常在底部横幅提示，并可一键清理缓存重载 */
+    (function () {
+      function show(m) {
+        try {
+          var b = document.getElementById('dg');
+          if (!b) {
+            b = document.createElement('div');
+            b.id = 'dg';
+            b.style.cssText = 'position:fixed;left:12px;right:12px;bottom:12px;z-index:999;background:#2a1220;border:1px solid #ff5c7a;color:#ffc9d4;border-radius:10px;padding:10px 14px;font:600 12px/1.6 Consolas,monospace;max-height:30vh;overflow:auto';
+            (document.body || document.documentElement).appendChild(b);
+          }
+          b.innerHTML = '<b style="color:#ff5c7a">⚠</b> ' + String(m).replace(/</g, '&lt;') + ' <button onclick="try{localStorage.removeItem(\'c1v96\');localStorage.removeItem(\'c1v95d\');}catch(e){}location.reload()" style="margin-left:8px;background:#ff5c7a;color:#22070d;border:0;border-radius:6px;padding:3px 9px;font-weight:700;cursor:pointer">Clear cache &amp; reload</button>';
+          b.style.display = 'block';
+        } catch (e) { }
+      }
+      window.__dg = show;
+      window.onerror = function (m, s, l, c) { show(m + ' @' + (l || '?') + ':' + (c || '?')); return false; };
+    })();
+  </script>
+</head>
+
+<body data-theme="light" data-lang="en">
+  <div id="app"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+
+</html>

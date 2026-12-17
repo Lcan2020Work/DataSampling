@@ -1,0 +1,19 @@
+{
+  "name": "optical-link-analyzer",
+  "private": true,
+  "version": "2.0.0",
+  "description": "CASE-1 Optical Link Target / Sim Analyzer — framework-agnostic ESM app (Vite build)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "update": "node tools/update-from-latest.cjs",
+    "smoke": "node tools/smoke.cjs"
+  },
+  "devDependencies": {
+    "jsdom": "^25.0.1",
+    "vite": "^5.4.11",
+    "vite-plugin-singlefile": "^2.0.3"
+  }
+}

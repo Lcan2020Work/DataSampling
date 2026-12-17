@@ -1,0 +1,285 @@
+.dtw {
+  padding: 4px 12px 12px;
+  overflow-x: auto;
+  overflow-y: visible;
+  border-top: 1px solid var(--ln);
+  background: var(--s2)
+}
+
+.dtw .dcap {
+  font: 800 10.5px var(--mo);
+  color: var(--t3);
+  letter-spacing: .1em;
+  padding: 4px 2px 6px;
+  text-transform: uppercase
+}
+
+table.dlt {
+  border-collapse: collapse;
+  border: 1px solid var(--l2);
+  font: 700 9.5px var(--mo);
+  width: 100%
+}
+
+.dlt th {
+  position: sticky;
+  top: 0;
+  background: var(--s3);
+  z-index: 2;
+  color: var(--t2);
+  font: 800 9.5px var(--mo);
+  padding: 5px 5px;
+  text-align: center;
+  border: 1px solid var(--l2);
+  border-bottom-width: 2px;
+  white-space: normal;
+  vertical-align: top
+}
+
+.dlt th .h2 {
+  display: block;
+  font: 600 8.5px var(--mo);
+  color: var(--t3);
+  margin-top: 2px;
+  text-align: center;
+  white-space: nowrap
+}
+
+.dlt th.rh {
+  text-align: center;
+  left: 0;
+  z-index: 3;
+  white-space: nowrap;
+  vertical-align: middle
+}
+
+.dlt td {
+  border: 1px solid var(--l2);
+  padding: 2px 3px;
+  text-align: center;
+  vertical-align: top
+}
+
+.dlt td.rh {
+  position: sticky;
+  left: 0;
+  background: var(--s3);
+  color: var(--tx);
+  font-weight: 800;
+  text-align: center;
+  white-space: nowrap;
+  z-index: 1;
+  vertical-align: middle
+}
+
+.dlt .cl {
+  display: block;
+  white-space: nowrap;
+  line-height: 1.55;
+  padding: 0 3px;
+  border-radius: 3px
+}
+
+.dlt .cl b {
+  font-weight: 800
+}
+
+.dlt .cl.ph {
+  visibility: hidden
+}
+
+.body {
+  padding: 13px 15px
+}
+
+.et {
+  display: flex;
+  gap: 9px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 10px
+}
+
+.et input[type=text] {
+  background: var(--s2);
+  border: 1px solid var(--l2);
+  border-radius: 8px;
+  padding: 6px 11px;
+  color: var(--tx);
+  font: 600 12px var(--mo);
+  min-width: 210px
+}
+
+.et select {
+  background: var(--s2);
+  border: 1px solid var(--l2);
+  border-radius: 8px;
+  padding: 6px 9px;
+  color: var(--tx);
+  font: 700 12px var(--mo)
+}
+
+.tw {
+  max-height: 420px;
+  overflow: auto;
+  border: 1px solid var(--ln);
+  border-radius: 10px;
+  background: var(--s2)
+}
+
+table.dt {
+  width: 100%;
+  border-collapse: collapse;
+  font: 600 12px var(--mo)
+}
+
+.dt th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--s3);
+  font: 800 10.5px var(--mo);
+  text-transform: uppercase;
+  color: var(--t2);
+  text-align: left;
+  padding: 8px 9px;
+  border-bottom: 1px solid var(--l2);
+  white-space: nowrap
+}
+
+.dt td {
+  padding: 5px 9px;
+  border-bottom: 1px solid var(--ln);
+  color: var(--t2);
+  white-space: nowrap
+}
+
+.dt tr:hover td {
+  background: var(--s3)
+}
+
+.dt input {
+  width: 100%;
+  min-width: 52px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--tx);
+  font: 700 12px var(--mo);
+  padding: 4px 5px;
+  text-align: center
+}
+
+.dt input:hover {
+  border-color: var(--l2)
+}
+
+.dt input:focus {
+  border-color: var(--lm);
+  background: var(--s3);
+  outline: none
+}
+
+.tag {
+  font: 800 10px var(--mo);
+  border-radius: 5px;
+  padding: 2px 7px;
+  border: 1px solid var(--l2);
+  color: var(--t3)
+}
+
+.tag.c {
+  color: var(--gr);
+  border-color: var(--gr)
+}
+
+.tag.l {
+  color: var(--mg);
+  border-color: var(--mg)
+}
+
+.tag.p {
+  color: var(--cy);
+  border-color: var(--cy)
+}
+
+.tag.o {
+  color: var(--am);
+  border-color: var(--am)
+}
+
+.dcap.gacap {
+  display: flex;
+  align-items: center;
+  gap: 10px
+}
+
+.gacap .mini {
+  margin-left: auto
+}
+
+.dlt.gat th.gane {
+  font: 800 10px var(--mo);
+  letter-spacing: .04em
+}
+
+.dlt.gat th.gab {
+  white-space: nowrap
+}
+
+.dlt .gac {
+  padding: 1px 2px
+}
+
+.dlt .gav {
+  width: 100%;
+  min-width: 58px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--tx);
+  font: 700 9.5px var(--mo);
+  padding: 2px 3px;
+  text-align: center
+}
+
+.dlt .gav:hover {
+  border-color: var(--l2)
+}
+
+.dlt .gav:focus {
+  border-color: var(--lm);
+  background: var(--s3);
+  outline: none
+}
+
+.dlt .gav.mod {
+  color: var(--am);
+  border-color: var(--am)
+}
+
+.dlt.gat th.gth {
+  text-align: center;
+  vertical-align: middle
+}
+
+.dlt.gat td.ggrp {
+  text-align: center;
+  vertical-align: middle;
+  font-weight: 800;
+  white-space: nowrap;
+  padding: 2px 6px
+}
+
+.dlt.gat td.gsub {
+  vertical-align: middle;
+  font-weight: 800;
+  color: var(--t3);
+  white-space: nowrap;
+  padding: 2px 4px;
+  width: 26px
+}
+
+.dlt.gat td.gsub.t {
+  color: var(--t2)
+}

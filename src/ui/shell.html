@@ -1,0 +1,252 @@
+  <div class="bg"></div>
+  <div class="wrap">
+    <header class="mast">
+      <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">
+        <defs>
+          <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#0026c8" />
+            <stop offset=".5" stop-color="#3ddcff" />
+            <stop offset="1" stop-color="#c2410c" />
+          </linearGradient>
+        </defs>
+        <rect x="3" y="3" width="42" height="42" rx="11" fill="none" stroke="url(#lg)" stroke-width="2" />
+        <path d="M8 31C13 31 13 17 18 17S23 31 28 31 33 19 40 19" fill="none" stroke="url(#lg)" stroke-width="1.8"
+          opacity=".6" stroke-linecap="round" />
+        <circle cx="18" cy="17" r="4.2" fill="#0026c8" />
+        <circle cx="28" cy="31" r="4.2" fill="#ff5cd8" />
+        <circle cx="40" cy="19" r="4.8" fill="#c2410c" />
+      </svg>
+      <div>
+        <div class="eb">OPTICAL LINK ANALYZER · CASE-1 · CH 186150000 · L</div>
+        <h1 id="mt"></h1>
+      </div>
+      <div class="right"><span class="led"><i></i><span id="hd">—</span></span>
+        <div class="tseg ls2" id="lang"><button data-l="en" class="on">EN</button><button data-l="zh">中文</button></div>
+        <div class="tseg" id="theme"><button data-t="dark" data-k="dark"></button><button data-t="light" class="on"
+            data-k="light"></button></div>
+        <span class="chip" id="cc">—</span>
+      </div>
+    </header>
+    <div class="deck" id="deck">
+      <div id="db">
+        <div class="row">
+          <div class="grp"><span class="cap hot" data-k="src"></span>
+            <div class="pills" id="gsrc"></div><span class="cap hot" data-k="io"></span>
+            <div class="seg" id="gio"><button data-io="all" class="on" data-k="ioAll"></button><button data-io="in"
+                data-k="ioIn"></button><button data-io="out" data-k="ioOut"></button></div>
+          </div>
+        </div>
+        <div class="row">
+          <div class="grp"><span class="cap hot" data-k="ne"></span>
+            <div class="pills" id="gne"></div><button class="ab" id="na" data-k="allNe"></button><button class="ib2"
+              id="ni" data-k="inv"></button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="grp"><span class="cap hot" data-k="ty"></span>
+            <div class="pills" id="gty"></div><button class="ab" id="ta" data-k="allTy"></button><button class="ib2"
+              id="ti" data-k="inv"></button><button class="act v" id="tord" type="button"></button><span class="cap" data-k="tyHint"></span>
+          </div>
+        </div>
+        <div class="row">
+          <div class="grp"><span class="cap hot" data-k="key"></span>
+            <div class="pills" id="gkey"></div><button class="ab" id="ka" data-k="allKey"></button><button class="ib2"
+              id="ki" data-k="inv"></button><span style="width:1px;height:18px;background:var(--l2)"></span><button
+              class="mini" id="kprev">‹</button><span class="cap ok" id="kcur"
+              style="min-width:26px;text-align:center">+1</span><button class="mini" id="knext">›</button><button
+              class="mini" id="kp">▶</button><span class="cap" data-k="keyHint"></span>
+          </div>
+        </div>
+        <div class="row">
+          <div class="grp"><span class="cap" data-k="mode"></span>
+            <div class="seg" id="gmode"><button data-m="line" class="on" data-k="line"></button><button data-m="group"
+                data-k="group"></button></div>
+          </div>
+        </div>
+        <div class="row acc">
+          <div class="grp"><span class="cap hot" data-k="dots"></span>
+            <label class="f"><span data-k="size"></span><input type="range" id="rdot" min="6" max="20" step="1"
+                value="6"><b id="vdot">6px</b></label>
+            <label class="f"><span data-k="den"></span><input type="range" id="rden" min="0" max="100" step="2"
+                value="100"><b id="vden">100</b></label>
+            <label class="f cy" id="flw"><span data-k="lw"></span><input type="range" id="rlw" min="1" max="3"
+                step="0.1" value="1"><b id="vlw">1.0</b></label>
+            <label class="f cy" id="fla"><span data-k="op"></span><input type="range" id="rla" min="15" max="100"
+                step="5" value="90"><b id="vla">90%</b></label>
+            <button class="sw on" id="wall" role="switch" aria-checked="true"><i></i><span
+                data-k="allDots"></span></button>
+            <button class="sw on" id="wsingle" role="switch" aria-checked="true"><i></i><span
+                data-k="single"></span></button>
+          </div>
+        </div>
+        <div class="row acc">
+          <div class="grp"><span class="cap hot" data-k="fam"></span>
+            <span class="bsub"><span class="tag2">LINK</span>
+              <button class="sw hero on" id="wlinesL" role="switch" aria-checked="true"><i></i><span
+                  data-k="lines"></span></button>
+              <button class="sw on" id="wvalsL" role="switch" aria-checked="true"><i></i><span
+                  data-k="vals"></span></button>
+            </span>
+            <span class="bsub"><span class="tag2">OCM</span>
+              <button class="sw hero" id="wlinesO" role="switch" aria-checked="false"><i></i><span
+                  data-k="lines"></span></button>
+              <button class="sw olsb" id="wols" role="switch" aria-checked="false"><i></i><span
+                  data-k="ols"></span></button>
+              <button class="sw gatb" id="wga" role="switch" aria-checked="false"><i></i><span
+                  data-k="gaShow"></span></button>
+              <label class="f olsr" id="folsa"><span data-k="olsOpLb"></span><input type="range" id="rolsa" min="0"
+                  max="100" step="5" value="35"><b id="volsa">35%</b></label>
+              <button class="sw on" id="wvalsO" role="switch" aria-checked="true"><i></i><span
+                  data-k="vals"></span></button>
+            </span>
+          </div>
+        </div>
+        <div class="row acc">
+          <div class="grp"><span class="cap" data-k="render"></span>
+            <label class="f cy"><span data-k="res"></span><select id="sdpr">
+                <option value="auto" data-k="auto"></option>
+                <option value="1">1×</option>
+                <option value="2">2×</option>
+                <option value="3">3×</option>
+                <option value="4">4×</option>
+              </select></label>
+            <button class="sw on" id="wgrid" role="switch" aria-checked="true"><i></i><span
+                data-k="grid"></span></button>
+            <button class="act m" id="bcol" data-k="colors"></button>
+            <button class="act g" id="bre" data-k="redraw"></button><button class="act" id="brs"
+              data-k="reset"></button>
+          </div>
+        </div>
+        <div class="row prec">
+          <div class="grp"><span class="cap hot" data-k="yaxis"></span>
+            <button class="sw on" id="wYad" role="switch" aria-checked="true"><i></i><span
+                data-k="yAdapt"></span></button>
+            <button class="sw on" id="wper" role="switch" aria-checked="true"><i></i><span
+                data-k="perBand"></span></button>
+            <label class="f cy"><span data-k="detail"></span><input type="range" id="rdet" min="0" max="100" step="5"
+                value="65"><b id="vdet">65</b></label>
+            <label class="f cy"><span data-k="ys"></span><select id="sys">
+                <option value="auto" selected data-k="auto"></option>
+                <option value="2">2</option>
+                <option value="1">1</option>
+                <option value="0.5">0.5</option>
+                <option value="0.25">0.25</option>
+                <option value="0.1">0.1</option>
+                <option value="0.05">0.05</option>
+                <option value="0.02">0.02</option>
+                <option value="0.01">0.01</option>
+                <option value="0.005">0.005</option>
+                <option value="0.002">0.002</option>
+                <option value="0.001">0.001</option>
+              </select></label>
+            <button class="act c" id="bYall" data-k="yAll"></button>
+            <button class="act v" id="bYfold" data-k="yFold"></button>
+            <button class="act m" id="bYfine" data-k="yFine"></button>
+            <button class="act c" id="by2">Y×2</button>
+            <label class="f cy"><span data-k="ph"></span><input type="range" id="rh" min="80" max="1000" step="10"
+                value="220"><b id="vh">2.2×</b></label>
+            <span class="cap ok" id="yinfo">—</span>
+          </div>
+        </div>
+        <div class="row prec">
+          <div class="grp"><span class="cap hot" data-k="bandPrec"></span>
+            <span class="bsub"><span class="tag2">LINK</span><span class="bchips" id="bchips"></span></span>
+            <span class="bsub"><span class="tag2">OCM</span><span class="bchips" id="bchipsO"></span></span>
+            <button class="ib2" id="bclr" data-k="bandReset"></button><span class="cap" data-k="bandHint"></span>
+          </div>
+        </div>
+        <div class="row crow" id="crow" style="display:none"></div>
+      </div>
+      <div class="nav">
+        <nav id="nav"><a href="#s-link" class="on" data-k="nLink"></a><a href="#s-keys" data-k="nKeys"></a><a
+            href="#s-osnr" data-k="nOsnr"></a><a href="#s-ocm" data-k="nOcm"></a><a href="#s-ock" data-k="nOck"></a><a
+            href="#s-data" data-k="nData"></a></nav><button class="mini" id="dt2"
+          title="expand / collapse">▴</button><span class="rs" id="rs">booting…</span>
+      </div>
+      <div class="prog"><i id="pb"></i></div>
+    </div>
+    <main>
+      <section class="sec" id="s-link">
+        <div class="seh"><span class="tk"></span>
+          <h2>01 · <em data-k="sLink"></em></h2>
+          <p data-k="sLinkD"></p>
+        </div>
+        <div class="lg" id="legend"></div>
+        <div class="g1" id="grid-link"></div>
+      </section>
+      <section class="sec" id="s-keys">
+        <div class="seh"><span class="tk"></span>
+          <h2>02–10 · <em data-k="sKeys"></em></h2>
+          <p data-k="sKeysD"></p>
+        </div>
+        <div class="ga" id="grid-keys"></div>
+      </section>
+      <section class="sec" id="s-osnr">
+        <div class="seh"><span class="tk"></span>
+          <h2>11 · <em data-k="sOsnr"></em></h2>
+          <p data-k="sOsnrD"></p>
+        </div>
+        <div class="g1" id="grid-osnr"></div>
+      </section>
+      <section class="sec" id="s-ocm">
+        <div class="seh"><span class="tk"></span>
+          <h2>12 · <em data-k="sOcm"></em></h2>
+          <p data-k="sOcmD"></p>
+        </div>
+        <div class="g1" id="grid-ocm"></div>
+      </section>
+      <section class="sec" id="s-ock">
+        <div class="seh"><span class="tk"></span>
+          <h2>13–21 · <em data-k="sOck"></em></h2>
+          <p data-k="sOckD"></p>
+        </div>
+        <div class="ga" id="grid-ock"></div>
+      </section>
+      <section class="sec" id="s-data">
+        <div class="seh"><span class="tk"></span>
+          <h2><em data-k="sData"></em></h2>
+          <p data-k="sDataD"></p>
+        </div>
+        <div class="card">
+          <div class="chd"><span class="cn">DB</span>
+            <div class="ct"><b id="dbt"></b></div><span class="badge" id="dn">—</span>
+          </div>
+          <div class="body">
+            <div class="et"><select id="ds"></select><input type="text" id="dq"><select id="dm">
+                <option value="" data-k="allObj"></option>
+                <option>OCH</option>
+                <option>PORT</option>
+                <option>AMPLIFIER</option>
+                <option>OCM</option>
+              </select><select id="dne">
+                <option value="" data-k="allNe"></option>
+                <option>S1</option>
+                <option>S2</option>
+                <option>S3</option>
+                <option>S4</option>
+                <option>S5</option>
+                <option>S6</option>
+              </select><button class="act m" id="dmore" data-k="more"></button><button class="act" id="dtsv"
+                data-k="tsv"></button><button class="act g" id="drst" data-k="restore"></button></div>
+            <div class="tw">
+              <table class="dt" id="dtbl"></table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer id="foot"></footer>
+  </div>
+  <div class="fso" id="fso" hidden>
+    <div class="fsb" id="fsb">
+      <div id="fstop"></div>
+      <div class="fsh"><span id="fst">—</span><span class="badge" id="fsbd">—</span><span class="sp"><button class="ib"
+            id="fspng" title="PNG 3×">⤓</button><button class="ib" id="fsx" title="Esc">✕</button></span></div>
+      <div class="lgrow" id="fsleg"></div>
+      <div id="fsc"></div>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+  <noscript>
+    <div style="padding:20px;color:#ff6b86;font-weight:700">JavaScript is required. / 需要启用 JavaScript。</div>
+  </noscript>

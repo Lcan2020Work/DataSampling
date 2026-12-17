@@ -1,0 +1,115 @@
+footer {
+  padding: 24px 0 30px;
+  text-align: center;
+  font: 600 11.5px var(--mo);
+  color: var(--t3);
+  line-height: 1.7
+}
+
+.toast {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 500;
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  background: var(--s3);
+  border: 1px solid var(--gr);
+  border-radius: 12px;
+  padding: 11px 16px;
+  font-size: 12.5px;
+  font-weight: 700;
+  box-shadow: var(--sh);
+  opacity: 0;
+  transform: translateY(12px);
+  transition: .22s;
+  pointer-events: none;
+  max-width: 82vw
+}
+
+.toast.show {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto
+}
+
+.toast button {
+  font: 800 12px var(--mo);
+  color: var(--cy);
+  border: 1px solid var(--cy);
+  border-radius: 7px;
+  padding: 4px 10px
+}
+
+@media(max-width:1100px) {
+  .cap {
+    min-width: 56px
+  }
+}
+
+@media(max-width:900px) {
+  .ga {
+    grid-template-columns: 1fr
+  }
+}
+
+@media(max-width:720px) {
+  .mast {
+    padding-top: 16px
+  }
+
+  .mast .right {
+    margin-left: 0
+  }
+
+  .deck {
+    max-height: 74vh;
+    overflow-y: auto
+  }
+
+  .wrap {
+    padding: 0 13px
+  }
+
+  .deck {
+    margin: 0 -13px;
+    padding: 6px 13px 0
+  }
+
+  .seh p {
+    display: none
+  }
+
+  main {
+    padding-bottom: 12vh
+  }
+
+  .fsb {
+    padding: 40px 13px 13px
+  }
+
+  .zs {
+    margin-left: 40px
+  }
+
+  .bchip .rg {
+    width: 84px
+  }
+}
+
+@media(prefers-reduced-motion:reduce) {
+
+  .led i,
+  .card {
+    animation: none
+  }
+
+  html {
+    scroll-behavior: auto
+  }
+
+  #db {
+    transition: none
+  }
+}

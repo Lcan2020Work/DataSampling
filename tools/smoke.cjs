@@ -1,0 +1,467 @@
+/* 冒烟测试：jsdom + Vite SSR 加载源码，验证挂载、图表渲染、交互与持久化。
+ * 运行：npm run smoke   （需先 npm install）
+ * 说明：
+ *  - 用 Vite 的 ssrLoadModule 处理 ?raw 导入与 ESM 链路，不依赖浏览器。
+ *  - Canvas 2D 以 Proxy 桩替代（jsdom 无原生 canvas），仅验证调用路径不抛错。
+ *  - 任何 window.__dg（应用兜底错误横幅）调用都视为失败。
+ */
+'use strict';
+const path = require('path');
+const assert = require('assert');
+const { JSDOM } = require('jsdom');
+
+const ROOT = path.resolve(__dirname, '..');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function setupDOM() {
+  const dom = new JSDOM(
+    '<!doctype html><html><body data-theme="light" data-lang="en"><div id="app"></div></body></html>',
+    { url: 'http://localhost/', pretendToBeVisual: true }
+  );
+  const { window } = dom;
+
+  /* --- Canvas 2D 桩 --- */
+  const gradient = { addColorStop: function () {} };
+  const ctx = new Proxy({}, {
+    get: function (target, prop) {
+      if (prop === 'canvas') return { width: 960, height: 600 };
+      if (prop === 'measureText') return function () { return { width: 10 }; };
+      if (prop === 'createLinearGradient' || prop === 'createRadialGradient') return function () { return gradient; };
+      if (prop === 'createPattern') return function () { return {}; };
+      if (prop === 'getImageData') return function () { return { data: new Uint8ClampedArray(4) }; };
+      if (prop === 'getLineDash') return function () { return []; };
+      if (prop === 'isPointInPath') return function () { return false; };
+      if (prop in target) return target[prop];
+      return function () {};
+    },
+    set: function (target, prop, v) { target[prop] = v; return true; }
+  });
+  window.HTMLCanvasElement.prototype.getContext = function () { return ctx; };
+  window.HTMLCanvasElement.prototype.toDataURL = function () { return 'data:image/png;base64,'; };
+  if (!window.URL.createObjectURL) {
+    window.URL.createObjectURL = function () { return 'blob:mock'; };
+    window.URL.revokeObjectURL = function () {};
+  }
+  if (!window.devicePixelRatio) Object.defineProperty(window, 'devicePixelRatio', { value: 1, configurable: true });
+
+  /* --- 全局注入（模块内使用裸全局 window/document/...） --- */
+  const g = globalThis;
+  const names = ['window', 'document', 'navigator', 'location', 'history', 'localStorage', 'sessionStorage',
+    'HTMLElement', 'HTMLCanvasElement', 'HTMLInputElement', 'HTMLSelectElement', 'HTMLAnchorElement',
+    'Element', 'Node', 'Event', 'CustomEvent', 'MouseEvent', 'KeyboardEvent', 'FocusEvent',
+    'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'screen', 'Blob', 'URL', 'DOMParser'];
+  for (const k of names) {
+    if (window[k] === undefined) continue;
+    try { g[k] = window[k]; } catch (e) {
+      Object.defineProperty(g, k, { value: window[k], configurable: true, writable: true });
+    }
+  }
+  try { g.navigator = window.navigator; } catch (e) {
+    Object.defineProperty(g, 'navigator', { value: window.navigator, configurable: true });
+  }
+  return { dom, window };
+}
+
+async function main() {
+  const { window } = setupDOM();
+  const errors = [];
+  window.__dg = function (m) { errors.push(String(m)); };
+  window.addEventListener('error', function (e) { errors.push('window.onerror: ' + (e && e.message)); });
+
+  /* 统计应用注册到 window / document 的全局监听器（dispose 后应全部移除） */
+  const TRACK_WIN = ['mousemove', 'mouseup', 'pointermove', 'pointerup', 'resize', 'scroll', 'hashchange'];
+  const TRACK_DOC = ['keydown'];
+  const netWin = {}, netDoc = {};
+  const wAdd = window.addEventListener.bind(window), wRem = window.removeEventListener.bind(window);
+  window.addEventListener = function (t, fn, opt) { if (TRACK_WIN.indexOf(t) >= 0) netWin[t] = (netWin[t] || 0) + 1; return wAdd(t, fn, opt); };
+  window.removeEventListener = function (t, fn, opt) { if (TRACK_WIN.indexOf(t) >= 0) netWin[t] = (netWin[t] || 0) - 1; return wRem(t, fn, opt); };
+  const dAdd = window.document.addEventListener.bind(window.document), dRem = window.document.removeEventListener.bind(window.document);
+  window.document.addEventListener = function (t, fn, opt) { if (TRACK_DOC.indexOf(t) >= 0) netDoc[t] = (netDoc[t] || 0) + 1; return dAdd(t, fn, opt); };
+  window.document.removeEventListener = function (t, fn, opt) { if (TRACK_DOC.indexOf(t) >= 0) netDoc[t] = (netDoc[t] || 0) - 1; return dRem(t, fn, opt); };
+
+  const { createServer } = await import('vite');
+  const server = await createServer({
+    root: ROOT,
+    configFile: false,
+    logLevel: 'error',
+    appType: 'custom',
+    server: { middlewareMode: true }
+  });
+
+  const pass = [];
+  function ok(name) { pass.push(name); console.log('  ok  ' + name); }
+
+  try {
+    const kernel = await server.ssrLoadModule('/src/app/kernel.js');
+    const theme = await server.ssrLoadModule('/src/core/theme.js');
+    const boot = await server.ssrLoadModule('/src/app/boot.js');
+    const api = boot.mount('#app');
+    window.__app = api;
+    assert.ok(api && typeof api.getState === 'function', 'mount() 应返回 { getState }');
+    ok('mount(#app) 返回 API');
+
+    await sleep(900); /* 等待 rAF 绘制 + 420ms 延迟初始化 */
+
+    const doc = window.document;
+    const q = (s) => doc.querySelector(s);
+    const qa = (s) => Array.prototype.slice.call(doc.querySelectorAll(s));
+    const S = () => api.getState();
+
+    /* 1. 骨架与图表 */
+    assert.strictEqual(qa('#app .wrap').length, 1, '应注入唯一 .wrap 骨架');
+    const charts = qa('#app .chart');
+    assert.ok(charts.length >= 21, '图表卡片数应 >= 21，实际 ' + charts.length);
+    const canvases = qa('#app canvas');
+    assert.ok(canvases.length >= charts.length, '每张图应有 canvas，实际 ' + canvases.length);
+    ok('骨架注入 · 图表 ' + charts.length + ' 张 · canvas ' + canvases.length + ' 个');
+
+    /* 2. 图表渲染无错误（各图状态栏已写入 series 文案） */
+    const linkBd = doc.getElementById('bd-link');
+    assert.ok(linkBd && /series/i.test(linkBd.textContent), 'LINK 图状态栏应显示 series 数量');
+    const yinfo = doc.getElementById('yinfo');
+    assert.ok(yinfo && yinfo.textContent && yinfo.textContent !== '—', 'Y 轴信息应有内容');
+    ok('LINK 状态栏与 Y 轴信息已更新');
+
+    /* 3. 明细表 */
+    const dtRows = qa('#dtbl tr');
+    assert.ok(dtRows.length > 5, '明细表应有数据行，实际 ' + dtRows.length);
+    ok('明细表渲染 ' + dtRows.length + ' 行');
+
+    /* 4. 分区精度面板（BANDS 已由渲染回填） */
+    const chips = qa('#bchips .bchip');
+    assert.ok(chips.length >= 1, 'LINK 分区精度面板应有折叠项');
+    ok('分区精度面板 ' + chips.length + ' 项');
+
+    /* 5. 折叠按钮：折叠 → 展开 */
+    const fold = q('#bchips .fold');
+    assert.ok(fold, '应存在折叠按钮');
+    const fk = fold.dataset.k;
+    const before = !!S().yOv[fk];
+    fold.click();
+    await sleep(120);
+    assert.strictEqual(!!S().yOv[fk], !before, '点击折叠后 yOv 应翻转');
+    const fold2 = q('#bchips .fold');
+    assert.ok(fold2, '折叠后按钮应重新渲染仍可点击');
+    fold2.click();
+    await sleep(120);
+    assert.strictEqual(!!S().yOv[fk], before, '再次点击应恢复展开');
+    ok('折叠/展开按钮可反复切换（' + fk + '）');
+
+    /* 6. 分区精度下拉 */
+    const bst = q('#bchips .bst');
+    if (bst) {
+      bst.value = '1';
+      bst.dispatchEvent(new window.Event('change', { bubbles: true }));
+      await sleep(150);
+      assert.ok(S().bandStep['' + bst.dataset.k] && S().bandStep[bst.dataset.k].s === 1, 'bandStep 应记录精度 1');
+      ok('分区精度下拉写入 bandStep');
+    }
+
+    /* 7. 主题切换 */
+    const dark = q('#theme button[data-t="dark"]');
+    dark.click();
+    await sleep(100);
+    assert.strictEqual(doc.body.getAttribute('data-theme'), 'dark', 'body data-theme 应为 dark');
+    ok('主题切换到 dark');
+
+    /* 8. 语言切换 */
+    const zh = q('#lang button[data-l="zh"]');
+    zh.click();
+    await sleep(100);
+    assert.strictEqual(S().lang, 'zh', 'lang 应为 zh');
+    const h1 = doc.getElementById('mt');
+    assert.ok(h1 && h1.textContent.length > 0, '标题应有文案');
+    ok('语言切换到中文');
+
+    /* 9. LINK / OCM 分族开关 */
+    const pairs = [
+      ['wlinesL', 'linesL'], ['wlinesO', 'linesO'], ['wols', 'ols'], ['wga', 'gaOn'],
+      ['wvalsL', 'valsL'], ['wvalsO', 'valsO']
+    ];
+    for (const [id, key] of pairs) {
+      const btn = doc.getElementById(id);
+      assert.ok(btn, '缺少开关 ' + id);
+      const v0 = S()[key];
+      btn.click();
+      await sleep(80);
+      assert.strictEqual(S()[key], !v0, id + ' 应翻转 S.' + key);
+    }
+    const olsr = doc.getElementById('rolsa');
+    assert.ok(olsr, '缺少 OLS 透明度滑块');
+    assert.strictEqual(olsr.min, '0');
+    assert.strictEqual(olsr.max, '100');
+    assert.strictEqual(Math.round(S().olsA * 100), 35, '默认 OLS 透明度应为 35%');
+    assert.strictEqual(doc.getElementById('volsa').textContent, '35%');
+    olsr.value = '80'; olsr.dispatchEvent(new window.Event('input', { bubbles: true }));
+    await sleep(80);
+    assert.strictEqual(Math.round(S().olsA * 100), 80, '滑块应写入 S.olsA');
+    assert.strictEqual(doc.getElementById('volsa').textContent, '80%');
+    olsr.value = '0'; olsr.dispatchEvent(new window.Event('input', { bubbles: true }));
+    await sleep(80);
+    assert.strictEqual(S().olsA, 0, '滑块 0 应允许完全透明');
+    ok('LINK/OCM 分族开关 6 个全部生效 · OLS 透明度滑块 0–100 生效');
+
+    /* 10. KEY 步进与全量开关 */
+    const cur0 = S().cur;
+    doc.getElementById('knext').click();
+    await sleep(120);
+    assert.notStrictEqual(S().cur, cur0, 'knext 应切换当前 KEY');
+    const all0 = S().all;
+    doc.getElementById('wall').click();
+    await sleep(80);
+    assert.strictEqual(S().all, !all0, 'wall 应翻转 S.all');
+    ok('KEY 步进 / 全量绘制开关生效');
+
+    /* 11. 重绘与重置 */
+    doc.getElementById('bre').click();
+    await sleep(250);
+    doc.getElementById('brs').click();
+    await sleep(300);
+    assert.strictEqual(S().lang, 'zh', '重置应保留当前语言');
+    assert.ok(qa('#app canvas').length >= charts.length, '重置后图表仍应存在');
+    ok('重绘 / 重置后应用保持可用');
+
+    /* 12. 持久化 */
+    const saved = window.localStorage.getItem('c1v97');
+    assert.ok(saved && saved.length > 10, 'localStorage c1v97 应写入设置');
+    const savedDb = window.localStorage.getItem('c1v95d');
+    assert.ok(savedDb && savedDb.length > 100, 'localStorage c1v95d 应写入数据');
+    ok('设置与数据已持久化（c1v97 / c1v95d）');
+
+    /* 13. OCM 板块顺序：默认 PORT → L → C（OCM 无 PORT 块，L 在前 C 在后），可切换 PORT → C → L */
+    const ocm = kernel.CH && kernel.CH['ocm'];
+    assert.ok(ocm && ocm.M && ocm.M.regs && ocm.M.regs.length, 'OCM 图应已构建 regs');
+    assert.strictEqual(S().ord, 'PLC', '默认展示顺序应为 PLC');
+    const seq = ocm.M.regs.map((r) => r.ne + ':' + r.band);
+    assert.deepStrictEqual(seq, ['S1:OCH', 'S2:L', 'S2:C', 'S3:L', 'S3:C', 'S4:L', 'S4:C', 'S5:L', 'S5:C', 'S6:OCH'],
+      'OCM 内部分块应为 L 在前 C 在后，实际：' + seq.join(','));
+    const lReg = ocm.M.regs[1], cReg = ocm.M.regs[2];
+    assert.ok(ocm.M.meta[lReg.start].f < 191000 && ocm.M.meta[cReg.start].f >= 191000, 'OCM L 段频率应排在 C 段之前');
+    assert.deepStrictEqual(qa('#gty .pill').map((b) => b.dataset.t), ['PORT', 'L', 'C'], '类型 pill 顺序应为 PORT L C');
+    const tord = doc.getElementById('tord');
+    assert.ok(tord && tord.textContent.indexOf('PORT L C') >= 0, '#tord 应显示当前顺序 PORT L C');
+    ok('OCM 板块顺序 L → C（' + seq.join(' ') + '） · 顶部顺序按钮 PORT L C');
+
+    /* 13b. Gain-tilt / Actual-tilt：表格、图例、叠加层、编辑/重置、顺序切换 */
+    const otable = doc.getElementById('otable');
+    assert.ok(otable, 'OCM 总图下方应存在 #otable 表格');
+    const gavs = qa('#otable .gav');
+    assert.strictEqual(gavs.length, 32, 'GA 表格应有 32 个输入（Gain/Actual × T/S 4 行 × 8 列），实际 ' + gavs.length);
+    const gavMap = {};
+    gavs.forEach((i) => { gavMap[i.dataset.k] = i.value; });
+    assert.strictEqual(gavMap['g|S2|L'], '-0.01', 'Gain S2·L 默认 -0.01');
+    assert.strictEqual(gavMap['g|S2|C'], '0.01', 'Gain S2·C 默认 0.01');
+    assert.strictEqual(gavMap['g|S3|L'], '-2.2', 'Gain S3·L 默认 -2.2');
+    assert.strictEqual(gavMap['g|S3|C'], '-4', 'Gain S3·C 默认 -4');
+    assert.strictEqual(gavMap['g|S4|L'], '-0.99', 'Gain S4·L 默认 -0.99');
+    assert.strictEqual(gavMap['g|S4|C'], '-4', 'Gain S4·C 默认 -4');
+    assert.strictEqual(gavMap['g|S5|L'], '-2.51', 'Gain S5·L 默认 -2.51');
+    assert.strictEqual(gavMap['g|S5|C'], '-4', 'Gain S5·C 默认 -4');
+    const gaSer = () => (kernel.CH['ocm'].M.ser || []).filter((s) => s.kind === 'ga');
+    assert.strictEqual(gaSer().length, 4, 'OCM 应叠加 Gain/Actual × T/S 共四条 GA 序列');
+    assert.deepStrictEqual(gaSer().map((s) => s.nm), ['Gain-tilt-T', 'Gain-tilt-S', 'Actual-tilt-T', 'Actual-tilt-S'], '四条 GA 序列名称应区分 T/S');
+    /* 表格行结构：Gain-tilt 行组（T/S 共用 data-k=g）/ Actual-tilt 行组（T=at，S=as 独立） */
+    assert.strictEqual(qa('#otable td.ggrp').length, 2, '表格应含 Gain-tilt / Actual-tilt 两个行组');
+    assert.deepStrictEqual(qa('#otable td.ggrp').map((td) => td.textContent), ['Gain-tilt', 'Actual-tilt'], '行组名应为 Gain-tilt / Actual-tilt');
+    const gInps = qa('#otable .gav[data-k="g|S2|L"]');
+    assert.strictEqual(gInps.length, 2, 'Gain-tilt T/S 两行应共用同一个数据键（同一份数据）');
+    assert.deepStrictEqual(gInps.map((i) => i.dataset.p), ['t', 's'], 'Gain-tilt 两行应分别为 T / S');
+    assert.strictEqual(gInps[0].value, gInps[1].value, 'Gain-tilt T/S 应显示同一份数据');
+    for (const k of ['at|S2|L', 'at|S2|C', 'at|S3|L', 'at|S3|C', 'at|S4|L', 'at|S4|C', 'at|S5|L', 'at|S5|C', 'as|S2|L', 'as|S2|C', 'as|S3|L', 'as|S3|C', 'as|S4|L', 'as|S4|C', 'as|S5|L', 'as|S5|C']) {
+      assert.ok(gavMap[k] !== '' && isFinite(parseFloat(gavMap[k])), k + ' 应由 OLS 拟合计算得出，实际 ' + JSON.stringify(gavMap[k]));
+    }
+    /* Gain T/S 序列数据完全一致（同一份）；Actual T/S 分别来自 Target / Sim 的 OLS 拟合 */
+    const gaT = gaSer().filter((s) => s.ga === 'g')[0], gaS = gaSer().filter((s) => s.ga === 'g')[1];
+    assert.deepStrictEqual(gaT.vals, gaS.vals, 'Gain-tilt-T / Gain-tilt-S 折线数据应完全相同');
+    assert.strictEqual(gaT.pts.length, 8, 'Gain 折线应覆盖 S2–S5 × L/C 共 8 个点');
+    assert.strictEqual(gaT.dash, null, 'T 系列应为实线');
+    assert.ok(Array.isArray(gaS.dash), 'S 系列应以虚线区分');
+    const gaAT = gaSer().filter((s) => s.ga === 'a')[0], gaAS = gaSer().filter((s) => s.ga === 'a')[1];
+    assert.ok(gaAT && gaAT.pts.length === 8 && gaAS && gaAS.pts.length === 8, 'Actual-tilt-T / S 折线应各覆盖 8 个点');
+    assert.deepStrictEqual(qa('#lgr-ocm .lgd[data-h]').map((b) => b.dataset.h), ['C', 'L'], 'OCM 总图图例不应含 PORT 按钮');
+    assert.deepStrictEqual(qa('#lgr-oc5 .lgd[data-h]').map((b) => b.dataset.h), ['C', 'L'], 'OCM 单 KEY 图图例不应含 PORT 按钮');
+    assert.deepStrictEqual(qa('#lgr-link .lgd[data-h]').map((b) => b.dataset.h), ['PORT', 'C', 'L'], 'LINK 图例仍应含 Port / C / L');
+    const gac = qa('#lgr-ocm .lgd.gac');
+    assert.strictEqual(gac.length, 2, 'OCM 图例应包含 Gain-tilt / Actual-tilt 两个图例');
+    /* 编辑 Gain：T/S 共用同一份数据，编辑任一应同步两行与两条 Gain 折线 */
+    let inp = q('#otable .gav[data-k="g|S2|L"]');
+    inp.value = '-1.23';
+    inp.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await sleep(120);
+    assert.strictEqual(S().gaEd.g['S2|L'], -1.23, '编辑 Gain 应写入 S.gaEd.g');
+    const gInps2 = qa('#otable .gav[data-k="g|S2|L"]');
+    assert.ok(gInps2.length === 2 && gInps2.every((x) => x.classList.contains('mod') && x.value === '-1.23'), 'Gain-tilt T/S 两行应同步显示新值并标记 mod');
+    const gs = gaSer().filter((s) => s.ga === 'g')[0];
+    assert.ok(gs && gs.vals.some((v) => v === -1.23), 'Gain 序列应包含编辑后的值 -1.23');
+    assert.ok(gaSer().filter((s) => s.ga === 'g')[1].vals.some((v) => v === -1.23), 'Gain-tilt-S 序列应同步包含编辑后的值 -1.23');
+    /* 编辑 Actual-tilt-T / S 独立：分别写 at / as，互不影响 */
+    const atInp = q('#otable .gav[data-k="at|S2|L"]');
+    const atBefore = atInp.value;
+    const asBefore = q('#otable .gav[data-k="as|S2|L"]').value;
+    assert.ok(atBefore !== '' && isFinite(parseFloat(atBefore)), 'Actual-tilt-T 默认值应为有限数值');
+    assert.ok(asBefore !== '' && isFinite(parseFloat(asBefore)), 'Actual-tilt-S 默认值应为有限数值');
+    atInp.value = '-2.468';
+    atInp.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await sleep(120);
+    assert.strictEqual(S().gaEd.at['S2|L'], -2.468, '编辑 Actual-tilt-T 应写入 S.gaEd.at');
+    assert.ok(!S().gaEd.as || S().gaEd.as['S2|L'] === undefined, '编辑 Actual-tilt-T 不应影响 S.gaEd.as');
+    const atInp2 = q('#otable .gav[data-k="at|S2|L"]');
+    assert.ok(atInp2 && atInp2.value === '-2.468' && atInp2.classList.contains('mod'), 'Actual-tilt-T 应保留新值并标记 mod');
+    const asInp2 = q('#otable .gav[data-k="as|S2|L"]');
+    assert.ok(asInp2 && asInp2.value === asBefore && !asInp2.classList.contains('mod'), 'Actual-tilt-S 应保持默认值且不带 mod');
+    assert.ok(gaSer().filter((s) => s.ga === 'a')[0].vals.some((v) => v === -2.468), 'Actual-tilt-T 序列应包含编辑值 -2.468');
+    assert.ok(gaSer().filter((s) => s.ga === 'a')[1].vals.some((v) => Math.abs(Math.round(v * 1000) / 1000 - parseFloat(asBefore)) < 1e-9), 'Actual-tilt-S 序列应保持 Sim 的 OLS 拟合值');
+    /* 重置 */
+    doc.getElementById('ogrst').click();
+    await sleep(120);
+    assert.deepStrictEqual(S().gaEd, { g: {}, at: {}, as: {} }, '重置应清空 S.gaEd');
+    inp = q('#otable .gav[data-k="g|S2|L"]');
+    assert.ok(inp && inp.value === '-0.01' && !inp.classList.contains('mod'), '重置后 Gain 应恢复初始值 -0.01');
+    assert.ok(qa('#otable .gav[data-k="g|S2|L"]').every((x) => x.value === '-0.01' && !x.classList.contains('mod')), '重置后 Gain T/S 两行都应恢复初始值');
+    inp = q('#otable .gav[data-k="at|S2|L"]');
+    assert.ok(inp && inp.value === atBefore && !inp.classList.contains('mod'), '重置后 Actual-tilt-T 应恢复 OLS 拟合默认值');
+    inp = q('#otable .gav[data-k="as|S2|L"]');
+    assert.ok(inp && inp.value === asBefore && !inp.classList.contains('mod'), '重置后 Actual-tilt-S 应保持 OLS 拟合默认值');
+    /* 图例 hover / click 高亮 */
+    const gBtn = q('#lgr-ocm .lgd.gac[data-g="g"]');
+    gBtn.dispatchEvent(new window.MouseEvent('mouseenter'));
+    assert.ok(gBtn.classList.contains('hot'), 'hover .gac 应加 hot 高亮');
+    gBtn.dispatchEvent(new window.MouseEvent('mouseleave'));
+    assert.ok(!gBtn.classList.contains('hot'), 'mouseleave 应移除 hot');
+    gBtn.click();
+    await sleep(80);
+    assert.strictEqual(S().hlG, 'g', '点击 .gac 应锁定 S.hlG=g');
+    gBtn.click();
+    await sleep(80);
+    assert.strictEqual(S().hlG, null, '再次点击应取消 S.hlG');
+    /* 叠加开关 #wga：默认关闭（GA 序列仍常驻，gaVis 门控不绘制/不参与 Y 轴与命中，图例 hover/点击仍可临时显示） */
+    const wga = doc.getElementById('wga');
+    const ocmBd = () => doc.getElementById('bd-ocm').textContent;
+    assert.strictEqual(S().gaOn, false, 'Gain / Actual 叠加开关默认应为关闭（S.gaOn=false）');
+    assert.ok(!wga.classList.contains('on') && wga.getAttribute('aria-checked') === 'false', '#wga 默认应为关闭样式');
+    assert.strictEqual(gaSer().length, 4, '默认关闭时 GA 四条序列应仍常驻（可见性由 gaVis 控制）');
+    assert.strictEqual(kernel.CH['ocm'].err, null, '默认关闭时 OCM 图重绘不应出错');
+    assert.ok(/series|序列/i.test(ocmBd()), '默认关闭时 OCM 状态栏仍应显示序列数');
+    const bdOff = ocmBd();
+    gBtn.dispatchEvent(new window.MouseEvent('mouseenter'));
+    assert.ok(gBtn.classList.contains('hot'), '#wga 关闭时 hover .gac 仍应高亮（临时显示对应 GA 折线）');
+    gBtn.dispatchEvent(new window.MouseEvent('mouseleave'));
+    assert.ok(!gBtn.classList.contains('hot'), '#wga 关闭时 mouseleave 应移除 hot 并恢复默认隐藏');
+    gBtn.click();
+    await sleep(80);
+    assert.strictEqual(S().hlG, 'g', '#wga 关闭时点击 .gac 仍应锁定 S.hlG=g');
+    assert.notStrictEqual(ocmBd(), bdOff, '#wga 关闭时锁定 GA 图例应临时显示该序列（状态栏计数变化）');
+    assert.strictEqual(kernel.CH['ocm'].err, null, '#wga 关闭且锁定 GA 图例时 OCM 重绘不应出错');
+    gBtn.click();
+    await sleep(80);
+    assert.strictEqual(S().hlG, null, '#wga 关闭时再次点击应取消 S.hlG');
+    assert.strictEqual(ocmBd(), bdOff, '取消锁定后应回到 #wga 关闭的默认展示（状态栏计数恢复）');
+    wga.click();
+    await sleep(120);
+    assert.strictEqual(S().gaOn, true, '#wga 应开启 S.gaOn');
+    assert.ok(wga.classList.contains('on') && wga.getAttribute('aria-checked') === 'true', '#wga 开启后应切换为开启样式');
+    assert.strictEqual(gaSer().length, 4, '开启后 GA 序列应保持 4 条');
+    assert.notStrictEqual(ocmBd(), bdOff, '开启 #wga 后状态栏应计入 4 条 GA 序列');
+    wga.click();
+    await sleep(120);
+    assert.strictEqual(S().gaOn, false, '#wga 应关闭 S.gaOn');
+    assert.strictEqual(ocmBd(), bdOff, '关闭 #wga 后状态栏计数应恢复');
+    /* 顺序调换按钮 #tord */
+    tord.click();
+    await sleep(160);
+    assert.strictEqual(S().ord, 'PCL', '#tord 应切换 S.ord=PCL');
+    assert.deepStrictEqual(kernel.CH['ocm'].M.regs.map((r) => r.ne + ':' + r.band), ['S1:OCH', 'S2:C', 'S2:L', 'S3:C', 'S3:L', 'S4:C', 'S4:L', 'S5:C', 'S5:L', 'S6:OCH'], '切换后 OCM 应 C 在前 L 在后');
+    assert.deepStrictEqual(qa('#gty .pill').map((b) => b.dataset.t), ['PORT', 'C', 'L'], '切换后类型 pill 应为 PORT C L');
+    assert.deepStrictEqual(qa('#otable th.gab').map((b) => b.dataset.b), ['C', 'L', 'C', 'L', 'C', 'L', 'C', 'L'], '切换后表格列序应 C → L');
+    assert.ok(tord.textContent.indexOf('PORT C L') >= 0, '#tord 应显示 PORT C L');
+    tord.click();
+    await sleep(160);
+    assert.strictEqual(S().ord, 'PLC', '再次点击应切回 PLC');
+    assert.ok(tord.textContent.indexOf('PORT L C') >= 0, '#tord 应显示 PORT L C');
+    ok('Gain/Actual 表格 32 项（T/S 行组）· OLS 分源计算 · 编辑/重置 · 四条 GA 折线 · 图例高亮 · 叠加开关 · 顺序切换');
+
+    /* 14. 配色面板：4 行颜色控件（数据源 / Port·C·L / S1–S6 背景 / OLS T·S） */
+    const bcol = doc.getElementById('bcol');
+    const crow = doc.getElementById('crow');
+    assert.strictEqual(crow.style.display, 'none', '配色面板默认应收起');
+    bcol.click();
+    assert.strictEqual(crow.style.display, 'flex', '点击配色按钮后应展开');
+    const lines = qa('#crow .crowline');
+    assert.strictEqual(lines.length, 4, '配色面板应分 4 行，实际 ' + lines.length);
+    const caps = lines.map((l) => l.querySelector('.cap').dataset.k);
+    assert.deepStrictEqual(caps, ['src', 'colTy', 'colBg', 'colOls'], '四行标题顺序异常：' + caps.join(','));
+    const rows = lines.map((l) => Array.prototype.map.call(l.querySelectorAll('input[type=color]'), (i) => i.dataset.cid));
+    assert.deepStrictEqual(rows[0], ['tg', 'sm'], '第 1 行应为 Target / Sim');
+    assert.deepStrictEqual(rows[1], ['PORT', 'C', 'L'], '第 2 行应为 Port / C / L');
+    assert.deepStrictEqual(rows[2], ['band_S1', 'band_S2', 'band_S3', 'band_S4', 'band_S5', 'band_S6'], '第 3 行应为 S1–S6 背景色');
+    assert.deepStrictEqual(rows[3], ['ols_tg', 'ols_sm'], '第 4 行应为 OLS T / S');
+    const setCol = (cid, val) => {
+      const inp = q('#crow input[data-cid="' + cid + '"]');
+      assert.ok(inp, '缺少颜色输入 ' + cid);
+      inp.value = val;
+      inp.dispatchEvent(new window.Event('input', { bubbles: true }));
+    };
+    setCol('C', '#123456');
+    setCol('band_S2', '#ff0000');
+    setCol('ols_tg', '#00ff00');
+    await sleep(240);
+    assert.strictEqual(S().cols['C'], '#123456', 'Port/C/L 颜色应写入 S.cols');
+    assert.strictEqual(S().cols['band_S2'], '#ff0000', 'S2 背景色应写入 S.cols');
+    assert.strictEqual(S().cols['ols_tg'], '#00ff00', 'OLS·T 颜色应写入 S.cols');
+    assert.strictEqual(theme.tc('C'), '#123456', 'C 颜色应作用于光层绘制');
+    assert.ok(theme.bandCol('S2').indexOf('255,0,0') >= 0, 'S2 背景色应作用于绘图背景');
+    assert.strictEqual(theme.olsCol('tg'), '#00ff00', 'OLS·T 颜色应作用于拟合线');
+    doc.getElementById('crst').click();
+    await sleep(240);
+    assert.deepStrictEqual(S().cols, {}, '还原配色应清空 S.cols');
+    ok('配色面板 4 行 13 色控件 · 自定义色生效并可还原');
+
+    /* 15. dispose 释放资源：监听器 / 定时器 / 画布 / 全局浮层 / 可重挂载 */
+    doc.getElementById('fs-link').click();
+    await sleep(80);
+    assert.ok(doc.body.classList.contains('fs'), '全屏后 body.fs 应生效');
+    doc.getElementById('kp').click();
+    await sleep(30);
+    assert.ok(kernel.PLAY, '播放按钮应启动轮播定时器');
+    assert.ok(Object.keys(netWin).some((k) => netWin[k] > 0), '挂载期间应登记 window 监听');
+    api.dispose();
+    api.dispose(); /* 幂等 */
+    assert.strictEqual(doc.getElementById('app').innerHTML, '', 'dispose 后挂载点应清空');
+    assert.strictEqual(window.__app, undefined, 'dispose 后 window.__app 应清除');
+    assert.strictEqual(doc.getElementById('srctip'), null, 'dispose 后全局 #srctip 应移除');
+    assert.ok(!doc.body.classList.contains('fs'), 'dispose 后应移除 body.fs');
+    assert.strictEqual(doc.body.style.getPropertyValue('--ols-t'), '', 'dispose 后应移除 OLS 颜色变量');
+    assert.strictEqual(doc.body.style.getPropertyValue('--ga-g'), '', 'dispose 后应移除 GA 颜色变量');
+    assert.strictEqual(Object.keys(kernel.CH).length, 0, 'dispose 后图表引用应清空');
+    assert.strictEqual(kernel.PLAY, 0, 'dispose 后轮播定时器应停止');
+    assert.deepStrictEqual(Object.keys(netWin).filter((k) => netWin[k] !== 0), [], 'dispose 后 window 监听未清干净：' + JSON.stringify(netWin));
+    assert.deepStrictEqual(Object.keys(netDoc).filter((k) => netDoc[k] !== 0), [], 'dispose 后 document 监听未清干净：' + JSON.stringify(netDoc));
+    const api2 = boot.mount('#app');
+    window.__app = api2;
+    await sleep(900);
+    assert.ok(qa('#app .chart').length >= 21, '重挂载后图表应重建');
+    assert.ok(/series|序列/i.test(doc.getElementById('bd-link').textContent), '重挂载后状态栏应恢复');
+    assert.strictEqual(qa('#crow .crowline').length, 4, '重挂载后配色面板应重建');
+    assert.strictEqual(qa('#otable .gav').length, 32, '重挂载后 GA 表格应重建');
+    api2.dispose();
+    assert.deepStrictEqual(Object.keys(netWin).filter((k) => netWin[k] !== 0), [], '二次卸载后 window 监听未清干净');
+    assert.deepStrictEqual(Object.keys(netDoc).filter((k) => netDoc[k] !== 0), [], '二次卸载后 document 监听未清干净');
+    ok('dispose 释放监听/画布/浮层 · 可幂等卸载并可重新挂载');
+
+    /* 16. 无兜底错误 */
+    assert.deepStrictEqual(errors, [], '不应触发应用错误横幅：\n' + errors.join('\n'));
+    ok('运行期间无任何错误捕获');
+
+    console.log('\nSMOKE PASS · ' + pass.length + ' 项检查全部通过');
+  } finally {
+    await server.close();
+  }
+}
+
+main().then(function () {
+  process.exit(0);
+}).catch(function (e) {
+  console.error('\nSMOKE FAIL');
+  console.error(e && e.stack || e);
+  process.exit(1);
+});
