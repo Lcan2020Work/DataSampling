@@ -283,3 +283,90 @@ table.dt {
 .dlt.gat td.gsub.t {
   color: var(--t2)
 }
+
+/* LINK Δ 矩阵 / OCM Gain-tilt 表格：行高由顶部操作栏滑块控制（--ltrh / --otrh，默认最小值紧凑看数据），表头行高同步联动 */
+#dtable .dlt th {
+  height: calc(var(--ltrh, 30px) * 4 / 3);
+  padding: 0 5px;
+  line-height: calc(var(--ltrh, 30px) / 3);
+  vertical-align: top
+}
+
+#dtable .dlt th.rh {
+  vertical-align: middle
+}
+
+#dtable .dlt th .h2 {
+  margin-top: 0;
+  line-height: calc(var(--ltrh, 30px) / 3)
+}
+
+#dtable .dlt td {
+  height: var(--ltrh, 30px);
+  padding: 0 3px;
+  vertical-align: middle
+}
+
+/* 固定列宽网格：P/L/C 字母列与数值列在单元格内严格对齐，整块居中；OCH / “—” 单值走同一数值列 */
+#dtable .dlt .cl {
+  display: grid;
+  grid-template-columns: 10px 34px;
+  justify-content: center;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  line-height: calc(var(--ltrh, 30px) / 3)
+}
+
+#dtable .dlt .cl.ph {
+  display: block
+}
+
+#dtable .dlt .cl.solo::before {
+  content: ''
+}
+
+#otable .dlt th {
+  height: var(--otrh, 14px);
+  padding: 0 5px;
+  vertical-align: middle
+}
+
+#otable .dlt td {
+  height: var(--otrh, 14px);
+  padding: 0 2px;
+  vertical-align: middle
+}
+
+#otable .dlt td.ggrp {
+  padding: 0 6px
+}
+
+#otable .dlt td.gsub {
+  padding: 0 4px
+}
+
+#otable .dlt .gav {
+  display: block;
+  height: calc(var(--otrh, 14px) - 2px);
+  padding: 0 3px;
+  line-height: 1
+}
+
+/* 表头顶线：sticky th + border-collapse 折叠边框在非整数像素缩放下会被表头背景层吞掉，用独立覆盖线稳定绘制 */
+#dtable .dlt,
+#otable .dlt {
+  position: relative
+}
+
+#dtable .dlt::before,
+#otable .dlt::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+  background: var(--l2);
+  z-index: 4;
+  pointer-events: none
+}

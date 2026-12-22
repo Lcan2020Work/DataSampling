@@ -201,6 +201,39 @@ async function main() {
     assert.strictEqual(S().olsA, 0, '滑块 0 应允许完全透明');
     ok('LINK/OCM 分族开关 6 个全部生效 · OLS 透明度滑块 0–100 生效');
 
+    /* 9b. 表格行高滑块：LINK Δ 矩阵 / OCM Gain-tilt 表，默认最小行高，拖动实时写入 CSS 变量 */
+    const rlrh = doc.getElementById('rlrh'), rorh = doc.getElementById('rorh');
+    assert.ok(rlrh && rorh, '缺少表格行高滑块 #rlrh / #rorh');
+    assert.strictEqual(rlrh.value, '30', 'LINK 表格行高默认应为最小值 30px');
+    assert.strictEqual(rorh.value, '14', 'OCM 表格行高默认应为最小值 14px');
+    assert.strictEqual(doc.getElementById('vlrh').textContent, '30px');
+    assert.strictEqual(doc.getElementById('vorh').textContent, '14px');
+    assert.strictEqual(doc.body.style.getPropertyValue('--ltrh'), '30px', '应写入 CSS 变量 --ltrh');
+    assert.strictEqual(doc.body.style.getPropertyValue('--otrh'), '14px', '应写入 CSS 变量 --otrh');
+    rlrh.value = '50'; rlrh.dispatchEvent(new window.Event('input', { bubbles: true }));
+    rorh.value = '30'; rorh.dispatchEvent(new window.Event('input', { bubbles: true }));
+    await sleep(80);
+    assert.strictEqual(S().trhL, 50, 'LINK 行高滑块应写入 S.trhL');
+    assert.strictEqual(S().trhO, 30, 'OCM 行高滑块应写入 S.trhO');
+    assert.strictEqual(doc.getElementById('vlrh').textContent, '50px');
+    assert.strictEqual(doc.getElementById('vorh').textContent, '30px');
+    assert.strictEqual(doc.body.style.getPropertyValue('--ltrh'), '50px');
+    assert.strictEqual(doc.body.style.getPropertyValue('--otrh'), '30px');
+    ok('表格行高滑块默认最小值 30px / 14px · 拖动写入 S.trhL / S.trhO 与 CSS 变量');
+
+    /* 9c. 表头与 P/L/C 对齐结构：每格固定 3 个行槽位；P/L/C 行带 <b> 字母列，OCH / “—” 单值用 .solo 对齐到数值列 */
+    const dRows = qa('#dtable tbody tr');
+    assert.ok(dRows.length >= 1, 'LINK Δ 矩阵应有数据行');
+    const clCounts = new Set();
+    dRows.forEach((tr) => [...tr.querySelectorAll('td:not(.rh)')].forEach((td) => clCounts.add(td.querySelectorAll('.cl').length)));
+    assert.deepStrictEqual([...clCounts], [3], '每格应固定 3 个行槽位以保证 P/L/C 对齐');
+    const soloCl = qa('#dtable tbody .cl.solo');
+    assert.ok(soloCl.length >= 1, 'OCH / “—” 单值应使用 .cl.solo 对齐数值列');
+    assert.ok(soloCl.every((s) => !s.querySelector('b')), '.cl.solo 不应包含 P/L/C 字母');
+    assert.ok(qa('#dtable thead th').length >= 2, 'LINK Δ 矩阵应存在表头 th（受 --ltrh 控制行高）');
+    assert.strictEqual(qa('#otable thead tr').length, 2, 'OCM GA 表头应为 2 行（受 --otrh 控制行高）');
+    ok('表头结构就绪 · LINK 每格 3 槽位 P/L/C 对齐 · 单值 .solo 对齐数值列');
+
     /* 10. KEY 步进与全量开关 */
     const cur0 = S().cur;
     doc.getElementById('knext').click();
@@ -218,6 +251,12 @@ async function main() {
     doc.getElementById('brs').click();
     await sleep(300);
     assert.strictEqual(S().lang, 'zh', '重置应保留当前语言');
+    assert.strictEqual(S().trhL, 30, '重置后 LINK 表格行高应恢复最小默认值 30px');
+    assert.strictEqual(S().trhO, 14, '重置后 OCM 表格行高应恢复最小默认值 14px');
+    assert.strictEqual(doc.body.style.getPropertyValue('--ltrh'), '30px', '重置后 --ltrh 应恢复 30px');
+    assert.strictEqual(doc.body.style.getPropertyValue('--otrh'), '14px', '重置后 --otrh 应恢复 14px');
+    assert.strictEqual(S().ch, 190800000, '重置后信道应恢复默认第一个频率 190800000');
+    assert.strictEqual(doc.getElementById('gch').value, '190800000', '重置后信道下拉应回到第一项');
     assert.ok(qa('#app canvas').length >= charts.length, '重置后图表仍应存在');
     ok('重绘 / 重置后应用保持可用');
 
@@ -380,6 +419,99 @@ async function main() {
     assert.ok(tord.textContent.indexOf('PORT L C') >= 0, '#tord 应显示 PORT L C');
     ok('Gain/Actual 表格 32 项（T/S 行组）· OLS 分源计算 · 编辑/重置 · 四条 GA 折线 · 图例高亮 · 叠加开关 · 顺序切换');
 
+    /* 13c. OCM 横坐标频率标签：每个 C/L-Band 起止频率贴边固定展示，中间频率按分辨率自适应且互不重叠 */
+    const ocmM = kernel.CH['ocm'].M, oCats = ocmM.cats.length;
+    const fTxt = (m) => (m.och ? m.f / 1e6 : m.f / 1000).toFixed(2);
+    const measT = (t) => t.length * 5.4;
+    const checkNoOverlap = (labs, tag) => {
+      const bs = labs.map((l) => { const w = measT(l.t); const x1 = l.al === 'center' ? l.x - w / 2 : l.x; return [x1, x1 + w]; });
+      for (let i2 = 1; i2 < bs.length; i2++) assert.ok(bs[i2][0] >= bs[i2 - 1][1] - 0.01, tag + ' 频率标签应互不重叠：' + labs[i2 - 1].t + ' / ' + labs[i2].t);
+    };
+    const layOutW = (W, a, b) => {
+      const L = 40, pw = W - L - 20, sp = (b == null ? oCats : b - a), sw = pw / sp, aa = a || 0;
+      const Xf = (ix) => L + (ix + 0.5 - aa) / sp * pw;
+      return { L, pw, sw, labs: kernel.ocmAxisLabels(ocmM.regs, ocmM.meta, Xf, sw, L, L + pw, measT) };
+    };
+    const innerCounts = {};
+    for (const W of [1882, 1400, 1050]) {
+      const o = layOutW(W);
+      checkNoOverlap(o.labs, 'W=' + W);
+      let inner = 0;
+      ocmM.regs.forEach((r) => {
+        if (r.band === 'OCH') return;
+        const x1 = o.L + r.start * o.sw, x2 = o.L + (r.end + 1) * o.sw;
+        const rs = o.labs.filter((l) => { const w = measT(l.t); const c = l.al === 'center' ? l.x : l.x + w / 2; return c >= x1 - 0.5 && c <= x2 + 0.5; }).sort((p, q) => p.x - q.x);
+        const st = fTxt(ocmM.meta[r.start]), en = fTxt(ocmM.meta[r.end]);
+        assert.ok(rs.length >= 2, 'W=' + W + ' ' + r.ne + '·' + r.band + ' 应至少展示起止两个频率');
+        assert.strictEqual(rs[0].t, st, 'W=' + W + ' ' + r.ne + '·' + r.band + ' 起始频率应固定展示在最左');
+        assert.ok(Math.abs(rs[0].x - (x1 + 2)) < 0.01, 'W=' + W + ' ' + r.ne + '·' + r.band + ' 起始频率应贴住段落左边界固定位置');
+        assert.strictEqual(rs[rs.length - 1].t, en, 'W=' + W + ' ' + r.ne + '·' + r.band + ' 终点频率应固定展示在最右');
+        assert.ok(Math.abs(rs[rs.length - 1].x + measT(en) - (x2 - 2)) < 0.01, 'W=' + W + ' ' + r.ne + '·' + r.band + ' 终点频率应贴住段落右边界固定位置');
+        const inset = rs.slice(1, -1);
+        inner += inset.length;
+        for (let q = 1; q < inset.length; q++) assert.ok(parseFloat(inset[q].t) > parseFloat(inset[q - 1].t), 'W=' + W + ' 中间频率应按升序排列');
+      });
+      innerCounts[W] = inner;
+    }
+    assert.ok(innerCounts[1882] >= innerCounts[1400] && innerCounts[1400] >= innerCounts[1050], '分辨率越高中间频率展示数量不应减少（' + innerCounts[1882] + '/' + innerCounts[1400] + '/' + innerCounts[1050] + '）');
+    assert.ok(innerCounts[1882] >= 1, '全宽视图应展示中间频率');
+    const zoomV = layOutW(1882, 40, 110);
+    checkNoOverlap(zoomV.labs, '局部缩放');
+    assert.ok(zoomV.labs.length >= 1, '局部缩放视图应仍有频率标签');
+    ok('OCM 横坐标频率：C/L-Band 起止频率贴边固定展示 · 中间按分辨率自适应（' + innerCounts[1882] + '/' + innerCounts[1400] + '/' + innerCounts[1050] + ' 个）· 无重叠');
+
+    /* 13d. 顶部 Channel 频率下拉：汇总数据中的频率、默认第一个、切换后全页联动并可切回 */
+    const gch = doc.getElementById('gch');
+    assert.ok(gch, '顶部操作栏应存在信道下拉 #gch');
+    const gchOpts = qa('#gch option');
+    assert.strictEqual(gchOpts.length, 5, '#gch 应汇总 5 个频率选项，实际 ' + gchOpts.length);
+    assert.deepStrictEqual(gchOpts.map((o) => o.value), ['190800000', '189600000', '188400000', '187350000', '186150000'], '#gch 选项应按表头从左到右的频率排列');
+    assert.strictEqual(gchOpts[0].textContent, 'CH 190.80 THz · L', '首项应展示 190.80 THz L-Band');
+    assert.strictEqual(gch.value, '190800000', '默认应选中第一个频率 190800000');
+    assert.strictEqual(S().ch, 190800000, 'S.ch 默认应为第一个频率 190800000');
+    const ebch = doc.getElementById('ebch'), footEl = doc.getElementById('foot'), chmeta = doc.getElementById('chmeta');
+    assert.ok(ebch && ebch.textContent === 'CH 190800000 · L', '#ebch 应显示 CH 190800000 · L');
+    assert.ok(footEl.textContent.indexOf('CH 190800000') >= 0, '页脚应显示当前 CH 190800000');
+    assert.ok(doc.title.indexOf('CH 190800000') >= 0, 'document.title 应包含当前 CH 190800000');
+    assert.ok(chmeta && chmeta.textContent === '190800000 · L-Band', '#chmeta 应显示 190800000 · L-Band');
+    assert.strictEqual(kernel.CH['ocm'].M.meta[ocm.M.regs[0].start + 3].f, 190800000, 'OCM OCH 频率应为当前信道 190800000');
+    assert.strictEqual(kernel.CH['ocm'].M.cats[ocm.M.regs[0].start + 3], '190.80', 'OCM OCH 横坐标应显示 190.80');
+    assert.strictEqual(kernel.CH['link'].M.t2[0][0], 'OCH 190.80 L', 'LINK 首列 OCH 标签应随信道变化');
+    assert.ok(doc.querySelector('#dtable .dcap').textContent.indexOf('CH 190.80 L') >= 0, 'Δ 矩阵标题应显示 CH 190.80 L');
+    const dtSnap = () => qa('#dtbl .ev').map((i) => i.value);
+    const dtV0 = dtSnap();
+    assert.ok(dtV0.some((v) => v !== ''), '明细表应有数据值');
+    /* 切换到第二个频率 189600000 */
+    gch.value = '189600000';
+    gch.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await sleep(260);
+    assert.strictEqual(S().ch, 189600000, '切换后 S.ch 应为 189600000');
+    assert.strictEqual(gch.value, '189600000', '#gch 应保持选中 189600000');
+    assert.strictEqual(ebch.textContent, 'CH 189600000 · L', '切换后 #ebch 应更新');
+    assert.ok(footEl.textContent.indexOf('CH 189600000') >= 0, '切换后页脚应更新');
+    assert.ok(doc.title.indexOf('CH 189600000') >= 0, '切换后 document.title 应更新');
+    assert.strictEqual(chmeta.textContent, '189600000 · L-Band', '切换后 #chmeta 应更新');
+    assert.strictEqual(kernel.CH['ocm'].M.cats[ocm.M.regs[0].start + 3], '189.60', 'OCM OCH 横坐标应切换为 189.60');
+    assert.strictEqual(kernel.CH['ocm'].M.meta[ocm.M.regs[0].start + 3].f, 189600000, 'OCM OCH 频率应切换为 189600000');
+    assert.strictEqual(kernel.CH['link'].M.t2[0][0], 'OCH 189.60 L', 'LINK 首列 OCH 标签应切换为 189.60');
+    assert.ok(doc.querySelector('#dtable .dcap').textContent.indexOf('CH 189.60 L') >= 0, 'Δ 矩阵标题应切换为 CH 189.60 L');
+    assert.strictEqual(kernel.CH['link'].err, null, '切换信道后 LINK 重绘不应出错');
+    assert.strictEqual(kernel.CH['ocm'].err, null, '切换信道后 OCM 重绘不应出错');
+    assert.strictEqual(qa('#otable .gav').length, 32, '切换信道后 GA 表格应保持 32 项');
+    const atAfter = q('#otable .gav[data-k="at|S2|L"]').value;
+    assert.ok(atAfter !== '' && isFinite(parseFloat(atAfter)), '切换信道后 Actual-tilt 应按新信道重新拟合');
+    const dtV1 = dtSnap();
+    assert.notDeepStrictEqual(dtV1, dtV0, '切换信道后明细表数据值应变化');
+    /* 切回第一个频率，数据与标签恢复 */
+    gch.value = '190800000';
+    gch.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await sleep(260);
+    assert.strictEqual(S().ch, 190800000, '切回后 S.ch 应恢复 190800000');
+    assert.strictEqual(ebch.textContent, 'CH 190800000 · L', '切回后 #ebch 应恢复');
+    assert.strictEqual(kernel.CH['link'].M.t2[0][0], 'OCH 190.80 L', '切回后 LINK 首列标签应恢复');
+    assert.deepStrictEqual(dtSnap(), dtV0, '切回后明细表数据应与初始一致');
+    ok('顶部 Channel 下拉：5 个频率 ' + gchOpts.map((o) => o.textContent).join(' / ') + ' · 默认 190.80 · 切换/切回全页联动');
+
     /* 14. 配色面板：4 行颜色控件（数据源 / Port·C·L / S1–S6 背景 / OLS T·S） */
     const bcol = doc.getElementById('bcol');
     const crow = doc.getElementById('crow');
@@ -432,6 +564,8 @@ async function main() {
     assert.ok(!doc.body.classList.contains('fs'), 'dispose 后应移除 body.fs');
     assert.strictEqual(doc.body.style.getPropertyValue('--ols-t'), '', 'dispose 后应移除 OLS 颜色变量');
     assert.strictEqual(doc.body.style.getPropertyValue('--ga-g'), '', 'dispose 后应移除 GA 颜色变量');
+    assert.strictEqual(doc.body.style.getPropertyValue('--ltrh'), '', 'dispose 后应移除表格行高变量');
+    assert.strictEqual(doc.body.style.getPropertyValue('--otrh'), '', 'dispose 后应移除表格行高变量');
     assert.strictEqual(Object.keys(kernel.CH).length, 0, 'dispose 后图表引用应清空');
     assert.strictEqual(kernel.PLAY, 0, 'dispose 后轮播定时器应停止');
     assert.deepStrictEqual(Object.keys(netWin).filter((k) => netWin[k] !== 0), [], 'dispose 后 window 监听未清干净：' + JSON.stringify(netWin));

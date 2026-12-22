@@ -1,9 +1,10 @@
 /* 全局设置状态：默认值、持久化（localStorage）、DPR 与度量画布 */
-import { NES, KEYS, TYPES, colKeyOk } from './constants.js';
+import { NES, KEYS, TYPES, colKeyOk, TRH_L, TRH_O } from './constants.js';
 import { clamp } from './util.js';
-import { DB, setDB, ORIG, buildDB, dbOk } from '../data/demo.js';
+import { DB, setDB, ORIG, buildDB, dbOk, CHLIST } from '../data/demo.js';
 
-export const DEF = { lang: 'en', src: ['tg', 'sm'], ne: NES.slice(), keys: [5], types: TYPES.slice(), iomode: 'all', mode: 'line', linesL: true, linesO: false, dot: 6, den: 100, lw: 1, la: 90, dpr: 'auto', valsL: true, valsO: true, grid: true, all: true, single: true, theme: 'light', cur: 1, ys: 'auto', hs: 2.2, yAd: true, yAll: false, yOv: {}, cols: {}, perBand: true, detail: 65, bandStep: {}, hlT: null, hlK: null, ols: false, olsA: 0.35, hlO: null, ord: 'PLC', gaOn: false, gaEd: { g: {}, at: {}, as: {} }, hlG: null };
+/* ch：当前信道频率（Hz），默认取数据中的第一个频率（CHLIST[0]） */
+export const DEF = { lang: 'en', ch: CHLIST[0].f, src: ['tg', 'sm'], ne: NES.slice(), keys: [5], types: TYPES.slice(), iomode: 'all', mode: 'line', linesL: true, linesO: false, dot: 6, den: 100, lw: 1, la: 90, dpr: 'auto', valsL: true, valsO: true, grid: true, all: true, single: true, theme: 'light', cur: 1, ys: 'auto', hs: 2.2, trhL: TRH_L.def, trhO: TRH_O.def, yAd: true, yAll: false, yOv: {}, cols: {}, perBand: true, detail: 65, bandStep: {}, hlT: null, hlK: null, ols: false, olsA: 0.35, hlO: null, ord: 'PLC', gaOn: false, gaEd: { g: {}, at: {}, as: {} }, hlG: null };
 export function fresh() { return JSON.parse(JSON.stringify(DEF)); }
 export function normStep(v) {
   if (v && typeof v === 'object' && isFinite(v.s)) return { s: +v.s, a: (v.a != null && isFinite(v.a)) ? +v.a : null, b: (v.b != null && isFinite(v.b)) ? +v.b : null };
@@ -32,12 +33,15 @@ export function load() {
     if (['line', 'group'].indexOf(o.mode) >= 0) d.mode = o.mode;
     if (['auto', '1', '2', '3', '4'].indexOf(String(o.dpr)) >= 0) d.dpr = String(o.dpr);
     if (KEYS.indexOf(o.cur) >= 0) d.cur = o.cur;
+    d.ch = CHLIST[0].f;
+    for (var ci = 0; ci < CHLIST.length; ci++) if (CHLIST[ci].f === +o.ch) { d.ch = CHLIST[ci].f; break; }
     d.theme = o.theme === 'dark' ? 'dark' : 'light';
     d.linesL = o.linesL !== false; d.linesO = o.linesO === true; d.valsL = o.valsL !== false; d.valsO = o.valsO !== false; d.ols = o.ols === true;
     var oaa = +o.olsA; d.olsA = clamp((typeof o.olsA === 'number' && isFinite(o.olsA)) ? oaa : 0.35, 0, 1);
     d.perBand = o.perBand !== false; d.detail = clamp(o.detail === undefined ? 65 : +o.detail, 0, 100);
     d.dot = clamp(+o.dot || 6, 6, 20); d.den = clamp(o.den === undefined ? 100 : +o.den, 0, 100);
     d.lw = clamp(+o.lw || 1, 1, 3); d.la = clamp(+o.la || 90, 15, 100); d.hs = clamp(+o.hs || 2.2, .8, 10);
+    d.trhL = clamp(+o.trhL || TRH_L.def, TRH_L.min, TRH_L.max); d.trhO = clamp(+o.trhO || TRH_O.def, TRH_O.min, TRH_O.max);
     if (o.ys !== undefined) d.ys = String(o.ys);
     d.grid = o.grid !== false; d.all = o.all !== false; d.single = o.single !== false;
     d.yAd = o.yAd !== false; d.yAll = !!o.yAll;

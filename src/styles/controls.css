@@ -668,3 +668,21 @@ body[data-theme=dark] .sw.gatb.on {
   color: var(--vi);
   border-color: var(--vi)
 }
+
+/* 顶部操作栏：信道（Channel 频率）切换行 */
+.row.chrow {
+  background: linear-gradient(90deg, rgba(61, 220, 255, .10), rgba(77, 125, 255, .05));
+  border-radius: 8px;
+  padding: 5px 8px;
+  margin: 2px 0
+}
+
+.row.chrow .tag2 {
+  color: var(--cy);
+  border-color: rgba(61, 220, 255, .45)
+}
+
+#gch {
+  min-width: 190px;
+  cursor: pointer
+}

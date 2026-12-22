@@ -17,7 +17,7 @@
         <circle cx="40" cy="19" r="4.8" fill="#c2410c" />
       </svg>
       <div>
-        <div class="eb">OPTICAL LINK ANALYZER · CASE-1 · CH 186150000 · L</div>
+        <div class="eb">OPTICAL LINK ANALYZER · CASE-1 · <span id="ebch">CH 190800000 · L</span></div>
         <h1 id="mt"></h1>
       </div>
       <div class="right"><span class="led"><i></i><span id="hd">—</span></span>
@@ -29,6 +29,13 @@
     </header>
     <div class="deck" id="deck">
       <div id="db">
+        <div class="row chrow">
+          <div class="grp"><span class="cap hot" data-k="ch"></span>
+            <label class="f cy"><select id="gch"></select></label>
+            <span class="tag2" id="chmeta">—</span>
+            <span class="cap" data-k="chHint"></span>
+          </div>
+        </div>
         <div class="row">
           <div class="grp"><span class="cap hot" data-k="src"></span>
             <div class="pills" id="gsrc"></div><span class="cap hot" data-k="io"></span>
@@ -99,6 +106,17 @@
               <button class="sw on" id="wvalsO" role="switch" aria-checked="true"><i></i><span
                   data-k="vals"></span></button>
             </span>
+          </div>
+        </div>
+        <div class="row acc">
+          <div class="grp"><span class="cap hot" data-k="rowH"></span>
+            <span class="tag2">LINK</span>
+            <label class="f cy" id="flrh"><span data-k="rowHV"></span><input type="range" id="rlrh" min="30" max="64" step="1"
+                value="30"><b id="vlrh">30px</b></label>
+            <span style="width:1px;height:18px;background:var(--l2)"></span>
+            <span class="tag2">OCM</span>
+            <label class="f cy" id="forh"><span data-k="rowHV"></span><input type="range" id="rorh" min="14" max="40" step="1"
+                value="14"><b id="vorh">14px</b></label>
           </div>
         </div>
         <div class="row acc">

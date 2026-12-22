@@ -14,6 +14,10 @@ export const SRC = [
   { id: 'sm', lb: 'Sim', sh: 'S', kind: 'sim' }
 ];
 
+/* 表格行高范围（px）：LINK Δ 矩阵 / OCM Gain-tilt 表，默认取最小值紧凑展示数据 */
+export const TRH_L = { min: 30, max: 64, def: 30 };
+export const TRH_O = { min: 14, max: 40, def: 14 };
+
 export function sb(id) {
   for (let i = 0; i < SRC.length; i++) if (SRC[i].id === id) return SRC[i];
   return null;

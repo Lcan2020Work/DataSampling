@@ -202,9 +202,44 @@ function parseOcmFreq(nm) {
   return Math.round(num > 1e6 ? num / 1000 : num);
 }
 
+/* 旧表结构（单信道、无顶部频率分类）回退块 */
+const LEGACY_BLOCKS = [{ f: 186150000, col: 4 }];
+
+/* 识别顶部信道频率块：第 1 行出现 6 位以上纯数字频率（如 190800000），且其紧邻下一行同列起为 -3..5 共 9 个 KEY 列 */
+function findBlocks(sheet) {
+  const out = [];
+  const rows = sheet.rows;
+  let lastCol = -1;
+  const lim = Math.min(6, rows.length - 1);
+  for (let r = 0; r < lim; r++) {
+    const row = rows[r];
+    if (!row) continue;
+    for (let c = 0; c < row.length; c++) {
+      const v = row[c];
+      if (v == null || typeof v === 'object') continue;
+      const s = String(v).trim();
+      if (!/^\d{6,}$/.test(s)) continue;
+      const n = Number(s);
+      if (!isFinite(n) || n < 1e6 || n > 1e11) continue;
+      if (c + 9 > (rows[r + 1] ? rows[r + 1].length : 0)) continue;
+      const next = rows[r + 1];
+      let ok = true;
+      for (let k = 0; k < 9; k++) if (cell(next[c + k]) !== String(k - 3)) { ok = false; break; }
+      if (!ok) continue;
+      if (lastCol >= 0 && c < lastCol + 9) continue; /* 与上一块重叠则忽略 */
+      out.push({ f: Math.round(n), col: c });
+      lastCol = c;
+    }
+  }
+  return out.length ? out : null;
+}
+
 function parseTable(sheet) {
+  const blocks = findBlocks(sheet) || LEGACY_BLOCKS;
+  const nCh = blocks.length;
   const nonOcm = [];
-  const ocm = new Map();
+  const ocm = [];
+  for (let ci = 0; ci < nCh; ci++) ocm.push(new Map());
   let dataRows = 0, ocmRows = 0;
   for (let r = 0; r < sheet.rows.length; r++) {
     const row = sheet.rows[r];
@@ -212,8 +247,12 @@ function parseTable(sheet) {
     const ne = cell(row[0]), mo = cell(row[1]), nm = cell(row[2]), mt = cell(row[3]);
     if (NES.indexOf(ne) < 0) continue;
     if (mo === 'MO / object') continue;
-    const vals = [];
-    for (let i = 0; i < 9; i++) vals.push(normVal(row[4 + i]));
+    const chVals = [];
+    for (let ci = 0; ci < nCh; ci++) {
+      const vals = [];
+      for (let i = 0; i < 9; i++) vals.push(normVal(row[blocks[ci].col + i]));
+      chVals.push(vals);
+    }
     dataRows++;
     if (mo === 'OCM') {
       ocmRows++;
@@ -222,13 +261,15 @@ function parseTable(sheet) {
         console.log('  [跳过] ' + sheet.name + ' 无法识别的 OCM 行：' + ne + ' ' + nm);
         continue;
       }
-      if (!ocm.has(ne)) ocm.set(ne, new Map());
-      ocm.get(ne).set(f, vals);
+      for (let ci = 0; ci < nCh; ci++) {
+        if (!ocm[ci].has(ne)) ocm[ci].set(ne, new Map());
+        ocm[ci].get(ne).set(f, chVals[ci]);
+      }
     } else {
-      nonOcm.push({ ne: ne, mo: mo, nm: resolveName(ne, nm), mt: mt, values: vals });
+      nonOcm.push({ ne: ne, mo: mo, nm: resolveName(ne, nm), mt: mt, values: chVals });
     }
   }
-  return { nonOcm: nonOcm, ocm: ocm, dataRows: dataRows, ocmRows: ocmRows };
+  return { blocks: blocks, channels: blocks.map(function (b) { return b.f; }), nonOcm: nonOcm, ocm: ocm, dataRows: dataRows, ocmRows: ocmRows };
 }
 
 function rowKey(r) { return [r.ne, r.mo, r.nm, r.mt].join('\u0001'); }
@@ -346,34 +387,47 @@ function compressOcm(map) {
 
 function renderDataBlock(data) {
   const L = [];
-  L.push('const S8 = [');
-  for (let i = 0; i < data.rows.length; i++) {
-    L.push('  ' + jsSingle(joinVals(data.rows[i].sVals)) + (i < data.rows.length - 1 ? ',' : ''));
-  }
-  L.push('];');
+  L.push('const CHS = [' + data.channels.join(', ') + '];');
+  L.push('export const CHLIST = CHS.map(function (f) { return { f: f, b: chBand(f) }; });');
   L.push('export const ROWS = [];');
-  L.push('let ri = 0;');
-  L.push("function ar(ne, mo, nm, mt, slot, band, ts) { ROWS.push({ ne: ne, mo: mo, nm: nm, mt: mt, slot: slot || null, band: band || null, t: pv(ts), s: pv(S8[ri++]) }); }");
+  L.push("function pvch(s) { var o = String(s).split('|'), i, r = []; for (i = 0; i < o.length; i++) r.push(pv(o[i])); return r; }");
+  L.push("function ar(ne, mo, nm, mt, slot, band, ts, ss) { ROWS.push({ ne: ne, mo: mo, nm: nm, mt: mt, slot: slot || null, band: band || null, t: pvch(ts), s: pvch(ss) }); }");
   for (let i = 0; i < data.rows.length; i++) {
     const r = data.rows[i];
+    const ts = r.tVals.map(joinVals).join('|');
+    const ss = r.sVals.map(joinVals).join('|');
     L.push('ar(' + [jsSingle(r.ne), jsSingle(r.mo), jsSingle(r.nm), jsSingle(r.mt),
-      r.slot ? jsSingle(r.slot) : 'null', jsSingle(r.band), jsSingle(joinVals(r.tVals))].join(', ') + ');');
+      r.slot ? jsSingle(r.slot) : 'null', jsSingle(r.band), jsSingle(ts), jsSingle(ss)].join(', ') + ');');
   }
   L.push('');
-  L.push('const OT = {');
-  const okeys = Object.keys(data.ot);
-  for (let i = 0; i < okeys.length; i++) {
-    L.push('  ' + okeys[i] + ': "' + data.ot[okeys[i]] + '"' + (i < okeys.length - 1 ? ',' : ''));
+  L.push('const OT = [');
+  for (let ci = 0; ci < data.ot.length; ci++) {
+    L.push('  {');
+    const okeys = Object.keys(data.ot[ci]);
+    for (let k = 0; k < okeys.length; k++) {
+      L.push('    ' + okeys[k] + ': "' + data.ot[ci][okeys[k]] + '"' + (k < okeys.length - 1 ? ',' : ''));
+    }
+    L.push('  }' + (ci < data.ot.length - 1 ? ',' : ''));
   }
-  L.push('};');
-  L.push('const O8 = {');
-  const ckeys = Object.keys(data.o8);
-  for (let i = 0; i < ckeys.length; i++) {
-    L.push('  ' + ckeys[i] + ': "' + data.o8[ckeys[i]] + '"' + (i < ckeys.length - 1 ? ',' : ''));
+  L.push('];');
+  L.push('const O8 = [');
+  for (let ci = 0; ci < data.o8.length; ci++) {
+    L.push('  {');
+    const ckeys = Object.keys(data.o8[ci]);
+    for (let k = 0; k < ckeys.length; k++) {
+      L.push('    ' + ckeys[k] + ': "' + data.o8[ci][ckeys[k]] + '"' + (k < ckeys.length - 1 ? ',' : ''));
+    }
+    L.push('  }' + (ci < data.o8.length - 1 ? ',' : ''));
   }
-  L.push('};');
+  L.push('];');
   L.push('const DBV = ' + jsSingle(data.dbv) + ';');
   return L.join('\n');
+}
+
+function emptyChVals(nCh) {
+  const out = [];
+  for (let ci = 0; ci < nCh; ci++) out.push([null, null, null, null, null, null, null, null, null]);
+  return out;
 }
 
 function buildDemoData(sourceRel, x, stamp) {
@@ -381,14 +435,20 @@ function buildDemoData(sourceRel, x, stamp) {
   const s = parseTable(x.simSheet);
   if (!t.nonOcm.length) throw new Error('target 表没有可用数据行');
   if (!s.nonOcm.length) throw new Error('sim 表没有可用数据行');
+  if (t.channels.join(',') !== s.channels.join(',')) {
+    throw new Error('target 与 sim 表的信道频率不一致：' + t.channels.join(',') + ' vs ' + s.channels.join(','));
+  }
+  const nCh = t.channels.length;
 
-  for (let i = 0; i < MID.length; i++) {
-    const ne = MID[i];
-    const tm = t.ocm.get(ne), sm = s.ocm.get(ne);
-    const tmMiss = tm ? FREQ.filter(function (f) { return !tm.has(f); }) : FREQ.slice();
-    const smMiss = sm ? FREQ.filter(function (f) { return !sm.has(f); }) : FREQ.slice();
-    if (tmMiss.length) console.log('  [提示] target ' + ne + ' 缺少 ' + tmMiss.length + ' 个 OCM 频点（缺失按空值处理）：' + tmMiss.slice(0, 6).join(',') + (tmMiss.length > 6 ? '…' : ''));
-    if (smMiss.length) console.log('  [提示] sim ' + ne + ' 缺少 ' + smMiss.length + ' 个 OCM 频点（缺失按空值处理）：' + smMiss.slice(0, 6).join(',') + (smMiss.length > 6 ? '…' : ''));
+  for (let ci = 0; ci < nCh; ci++) {
+    for (let i = 0; i < MID.length; i++) {
+      const ne = MID[i];
+      const tm = t.ocm[ci].get(ne), sm = s.ocm[ci].get(ne);
+      const tmMiss = tm ? FREQ.filter(function (f) { return !tm.has(f); }) : FREQ.slice();
+      const smMiss = sm ? FREQ.filter(function (f) { return !sm.has(f); }) : FREQ.slice();
+      if (tmMiss.length) console.log('  [提示] CH ' + t.channels[ci] + ' target ' + ne + ' 缺少 ' + tmMiss.length + ' 个 OCM 频点（缺失按空值处理）：' + tmMiss.slice(0, 6).join(',') + (tmMiss.length > 6 ? '…' : ''));
+      if (smMiss.length) console.log('  [提示] CH ' + t.channels[ci] + ' sim ' + ne + ' 缺少 ' + smMiss.length + ' 个 OCM 频点（缺失按空值处理）：' + smMiss.slice(0, 6).join(',') + (smMiss.length > 6 ? '…' : ''));
+    }
   }
 
   const merged = mergeRows(t.nonOcm, s.nonOcm);
@@ -397,20 +457,26 @@ function buildDemoData(sourceRel, x, stamp) {
     return {
       ne: m.ne, mo: m.mo, nm: m.nm, mt: m.mt,
       slot: meta.slot, band: meta.band,
-      tVals: m.values ? m.values : [null, null, null, null, null, null, null, null, null],
-      sVals: m.sRow ? m.sRow.values : [null, null, null, null, null, null, null, null, null]
+      tVals: m.values ? m.values : emptyChVals(nCh),
+      sVals: m.sRow ? m.sRow.values : emptyChVals(nCh)
     };
   });
-  const ot = {}, o8 = {};
-  for (let i = 0; i < MID.length; i++) {
-    const ne = MID[i];
-    ot[ne] = compressOcm(t.ocm.get(ne));
-    o8[ne] = compressOcm(s.ocm.get(ne));
+  const ot = [], o8 = [];
+  for (let ci = 0; ci < nCh; ci++) {
+    const to = {}, so = {};
+    for (let i = 0; i < MID.length; i++) {
+      const ne = MID[i];
+      to[ne] = compressOcm(t.ocm[ci].get(ne));
+      so[ne] = compressOcm(s.ocm[ci].get(ne));
+    }
+    ot.push(to); o8.push(so);
   }
   return {
     sourceRel: sourceRel,
     stamp: stamp,
     dbv: stamp,
+    channels: t.channels,
+    nCh: nCh,
     targetTotal: t.dataRows, targetNonOcm: t.nonOcm.length, targetOcm: t.ocmRows,
     simTotal: s.dataRows, simNonOcm: s.nonOcm.length, simOcm: s.ocmRows,
     tOcm: t.ocm, sOcm: s.ocm,
@@ -419,18 +485,20 @@ function buildDemoData(sourceRel, x, stamp) {
 }
 
 function renderDemoFile(oldText, data) {
-  const header = '/* 内置演示数据：' + data.targetTotal + ' 行 target 逐行扫描 + OCM 64 通道频谱 + 位置拓扑\n' +
+  const chTxt = data.channels.map(function (f) { return f + ' (' + (f / 1e6).toFixed(2) + ' THz)'; }).join(' / ');
+  const header = '/* 内置演示数据：' + data.targetTotal + ' 行逐行扫描 × ' + data.nCh + ' 个信道频率 + OCM 64 通道频谱 + 位置拓扑\n' +
     ' * 数据源：' + data.sourceRel + '\n' +
-    ' *   target_case1_samples: ' + data.targetTotal + ' 行（' + data.targetNonOcm + ' 行网元/端口/放大/OCH + ' + data.targetOcm + ' 行 OCM）\n' +
-    ' *   sim_case1_samples:    ' + data.simTotal + ' 行（' + data.simNonOcm + ' 行 + ' + data.simOcm + ' 行 OCM）\n' +
+    ' *   信道频率（' + data.nCh + ' 个）：' + chTxt + '\n' +
+    ' *   target_case1_samples: ' + data.targetTotal + ' 行（' + data.targetNonOcm + ' 行网元/端口/放大/OCH + ' + data.targetOcm + ' 行 OCM）× ' + data.nCh + ' 信道\n' +
+    ' *   sim_case1_samples:    ' + data.simTotal + ' 行（' + data.simNonOcm + ' 行 + ' + data.simOcm + ' 行 OCM）× ' + data.nCh + ' 信道\n' +
     ' * 由 tools/update-from-latest.cjs 自动生成（' + data.stamp + '）\n' +
     ' * 对外只暴露数据与查询函数；DB 允许整体替换（编辑 / 还原），故提供 setDB。\n' +
     ' */\n';
   let text = oldText;
   const headRe = /^\/\* 内置演示数据：[\s\S]*?\*\/\r?\n/;
   if (headRe.test(text)) text = text.replace(headRe, header);
-  const start = text.indexOf('const S8 = [');
-  if (start < 0) throw new Error('demo.js 结构异常：未找到 const S8 = [');
+  const start = text.indexOf('const CHS = [');
+  if (start < 0) throw new Error('demo.js 结构异常：未找到 const CHS = [');
   const tail = text.slice(start);
   const dbvM = /^const DBV = '[^'\r\n]*';\s*$/m.exec(tail);
   if (!dbvM) throw new Error('demo.js 结构异常：未找到 const DBV 行');
@@ -453,31 +521,56 @@ async function verifyDemo(data) {
   const mod = await import(pathToFileURL(DEMO_JS).href + '?t=' + Date.now());
   if (!mod.DB || mod.DB.v !== data.dbv) throw new Error('校验失败：DBV 未更新');
   if (!mod.dbOk(mod.DB)) throw new Error('校验失败：dbOk(DB) 为 false');
+  if (!mod.CHLIST || mod.CHLIST.length !== data.channels.length) throw new Error('校验失败：CHLIST 长度不一致');
+  for (let ci = 0; ci < data.channels.length; ci++) {
+    const ch = mod.CHLIST[ci];
+    if (!ch || ch.f !== data.channels[ci]) throw new Error('校验失败：CHLIST[' + ci + '] 频率不一致');
+    if (ch.b !== ((ch.f / 1e6) < 191 ? 'L' : 'C')) throw new Error('校验失败：CHLIST[' + ci + '] 波段不一致');
+  }
+  if (!mod.DB.ch || mod.DB.ch.join(',') !== data.channels.join(',')) throw new Error('校验失败：DB.ch 与信道列表不一致');
+  if (mod.curCh().f !== data.channels[0] || mod.chi() !== 0) throw new Error('校验失败：默认信道应为第一频率');
   if (mod.ROWS.length !== data.rows.length) throw new Error('校验失败：ROWS 行数不一致 ' + mod.ROWS.length + ' ≠ ' + data.rows.length);
   for (let i = 0; i < data.rows.length; i++) {
     const r = data.rows[i], m = mod.ROWS[i];
     if (m.ne !== r.ne || m.mo !== r.mo || m.nm !== r.nm || m.mt !== r.mt) throw new Error('校验失败：第 ' + i + ' 行元信息不一致');
     if (m.slot !== r.slot || (m.band || '') !== (r.band || '')) throw new Error('校验失败：第 ' + i + ' 行 slot/band 不一致');
-    for (let k = 0; k < 9; k++) {
-      if (!checkVal(m.t[k], numOrNull(r.tVals[k]))) throw new Error('校验失败：' + r.ne + ' ' + r.nm + ' ' + r.mt + ' target[' + k + ']');
-      if (!checkVal(m.s[k], numOrNull(r.sVals[k]))) throw new Error('校验失败：' + r.ne + ' ' + r.nm + ' ' + r.mt + ' sim[' + k + ']');
+    if (!m.t || m.t.length !== data.nCh || !m.s || m.s.length !== data.nCh) throw new Error('校验失败：第 ' + i + ' 行信道维度错误');
+    for (let ci = 0; ci < data.nCh; ci++) {
+      for (let k = 0; k < 9; k++) {
+        if (!checkVal(m.t[ci][k], numOrNull(r.tVals[ci][k]))) throw new Error('校验失败：CH ' + data.channels[ci] + ' ' + r.ne + ' ' + r.nm + ' ' + r.mt + ' target[' + k + ']');
+        if (!checkVal(m.s[ci][k], numOrNull(r.sVals[ci][k]))) throw new Error('校验失败：CH ' + data.channels[ci] + ' ' + r.ne + ' ' + r.nm + ' ' + r.mt + ' sim[' + k + ']');
+      }
     }
   }
-  for (let i = 0; i < MID.length; i++) {
-    const ne = MID[i];
-    const pairs = [['tg', data.tOcm, mod.DB.tg.ocm[ne]], ['sm', data.sOcm, mod.DB.sm.ocm[ne]]];
-    for (let p = 0; p < pairs.length; p++) {
-      const sid = pairs[p][0], srcMap = pairs[p][1].get(ne), got = pairs[p][2];
-      if (!got) throw new Error('校验失败：DB.' + sid + '.ocm.' + ne + ' 缺失');
-      const keys = Object.keys(got);
-      if (keys.length !== FREQ.length) throw new Error('校验失败：DB.' + sid + '.ocm.' + ne + ' 频点数 ' + keys.length);
-      for (let f = 0; f < FREQ.length; f++) {
-        const freq = FREQ[f];
-        const arr = got[freq];
-        if (!arr || arr.length !== 9) throw new Error('校验失败：DB.' + sid + '.ocm.' + ne + '[' + freq + ']');
+  const srcIds = ['tg', 'sm'];
+  for (let si = 0; si < srcIds.length; si++) {
+    const sid = srcIds[si], srcMaps = si === 0 ? data.tOcm : data.sOcm, sd = mod.DB[sid];
+    if (!sd || !Array.isArray(sd.rows) || sd.rows.length !== data.nCh) throw new Error('校验失败：DB.' + sid + '.rows 信道数错误');
+    if (!sd.ocm || sd.ocm.length !== data.nCh) throw new Error('校验失败：DB.' + sid + '.ocm 信道数错误');
+    for (let ci = 0; ci < data.nCh; ci++) {
+      const rr = sd.rows[ci];
+      if (!rr || rr.length !== data.rows.length) throw new Error('校验失败：DB.' + sid + '.rows[' + ci + '] 行数错误');
+      for (let i = 0; i < data.rows.length; i++) {
+        const exp = si === 0 ? data.rows[i].tVals[ci] : data.rows[i].sVals[ci];
+        const got = rr[i];
+        if (!got || got.length !== 9) throw new Error('校验失败：DB.' + sid + '.rows[' + ci + '][' + i + '] 长度错误');
         for (let k = 0; k < 9; k++) {
-          const expect = srcMap && srcMap.get(freq) ? numOrNull(srcMap.get(freq)[k]) : null;
-          if (!checkVal(arr[k], expect)) throw new Error('校验失败：OCM ' + sid + ' ' + ne + ' ' + freq + '[' + k + ']');
+          if (!checkVal(got[k], numOrNull(exp[k]))) throw new Error('校验失败：DB.' + sid + '.rows[' + ci + '][' + i + '][' + k + ']');
+        }
+      }
+      for (let i = 0; i < MID.length; i++) {
+        const ne = MID[i], srcMap = srcMaps[ci].get(ne), got = sd.ocm[ci] && sd.ocm[ci][ne];
+        if (!got) throw new Error('校验失败：DB.' + sid + '.ocm[' + ci + '].' + ne + ' 缺失');
+        const keys = Object.keys(got);
+        if (keys.length !== FREQ.length) throw new Error('校验失败：DB.' + sid + '.ocm[' + ci + '].' + ne + ' 频点数 ' + keys.length);
+        for (let f = 0; f < FREQ.length; f++) {
+          const freq = FREQ[f];
+          const arr = got[freq];
+          if (!arr || arr.length !== 9) throw new Error('校验失败：DB.' + sid + '.ocm[' + ci + '].' + ne + '[' + freq + ']');
+          for (let k = 0; k < 9; k++) {
+            const expect = srcMap && srcMap.get(freq) ? numOrNull(srcMap.get(freq)[k]) : null;
+            if (!checkVal(arr[k], expect)) throw new Error('校验失败：OCM CH ' + data.channels[ci] + ' ' + sid + ' ' + ne + ' ' + freq + '[' + k + ']');
+          }
         }
       }
     }
@@ -548,8 +641,9 @@ async function main() {
   const sourceRel = path.relative(ROOT, picked.path).replace(/\\/g, '/');
   const data = buildDemoData(sourceRel, { targetSheet: targetSheet, simSheet: simSheet }, stamp);
 
+  console.log('  信道频率（' + data.nCh + '）：' + data.channels.map(function (f) { return f + ' (' + (f / 1e6).toFixed(2) + ' THz)'; }).join(', '));
   console.log('  解析结果：target ' + data.targetTotal + ' 行（' + data.targetNonOcm + ' 非 OCM + ' + data.targetOcm + ' OCM），sim ' +
-    data.simTotal + ' 行（' + data.simNonOcm + ' 非 OCM + ' + data.simOcm + ' OCM），合并 ' + data.rows.length + ' 行逐行数据');
+    data.simTotal + ' 行（' + data.simNonOcm + ' 非 OCM + ' + data.simOcm + ' OCM），合并 ' + data.rows.length + ' 行 × ' + data.nCh + ' 信道逐行数据');
 
   const oldText = fs.readFileSync(DEMO_JS, 'utf8');
   const newText = renderDemoFile(oldText, data);
@@ -561,7 +655,7 @@ async function main() {
     fs.writeFileSync(DEMO_JS, oldText, 'utf8');
     throw e;
   }
-  console.log('✔ 已更新 src/data/demo.js（ROWS / S8 / OT / O8 / DBV=' + data.dbv + '）');
+  console.log('✔ 已更新 src/data/demo.js（ROWS / CHS / OT / O8 / DBV=' + data.dbv + '）');
 
   if (noBuild) {
     console.log('已跳过构建（--no-build）');

@@ -3,12 +3,12 @@
  * 目标：保持与单文件版本逐字等价的行为，同时把数据 / i18n / 状态 / 量表拆到独立模块。
  * 后续迁移 React / Angular 时，只需通过 boot.js 的 mount() 挂载，内核不感知宿主框架。
  */
-import { SA2, MO2, TAU, KEYS, NES, MID, TYPES, TYLB, SRC, sb, kd, FREQ, bandOf } from '../core/constants.js';
+import { SA2, MO2, TAU, KEYS, NES, MID, TYPES, TYLB, SRC, sb, kd, FREQ, bandOf, TRH_L, TRH_O } from '../core/constants.js';
 import { el, qs, clamp, fmt, sgn, esc, rgba, hsl, h2h, pv, ab, chShort, chBand, raf, caf, toast, clearToast } from '../core/util.js';
 import { t, tf, i18n } from '../i18n/index.js';
 import { S, setState, fresh, load, save, dpr, fa, normStep, releaseMeas } from '../core/state.js';
 import { P, fc, ramp, eb, tc, olsCol, resCol, FIX, PAL, bandCol, colHex, gaCol } from '../core/theme.js';
-import { ROWS, DB, setDB, ORIG, buildDB, dbOk, ridx, rv, sv, sr, ov, CHLIST, POS, psk } from '../data/demo.js';
+import { ROWS, DB, setDB, ORIG, buildDB, dbOk, ridx, rv, sv, sr, ov, CHLIST, POS, psk, chi, curCh, setCh } from '../data/demo.js';
 import { niceStep, niceUp, axisMetrics, plotUsedPh, makeScale } from '../charts/scale.js';
 
 /* 跨模块共享的可变运行时标记 */
@@ -86,7 +86,7 @@ function regs(L) { var r = [], i, l; for (i = 0; i < L.length; i++) { l = r[r.le
 function sk() { return S.keys.slice().sort(function (a, b) { return a - b; }); }
 function bLink(d) {
   var M = nm(d.kind), L = vpos(), KS, i, j, q, si, k, ki, s, key, any = false, tr = 1;
-  var band = chBand(CHLIST[0].f), bandOn = S.types.indexOf(band) >= 0;
+  var cch = curCh(), band = cch.b, bandOn = S.types.indexOf(band) >= 0;
   M.pfx = '';
   if (!L.length) { M.empty = t('eNe'); return M; }
   if (!S.src.length) { M.empty = t('eSrc'); return M; }
@@ -96,7 +96,7 @@ function bLink(d) {
     M.cats.push(p.t1); M.t2.push(t2);
     if (t2.length > tr) tr = t2.length;
   }
-  M.two = true; M.tr = tr; M.zoom = true; M.ms = 4; M.regs = regs(L); M.mode = S.mode; M.ch = CHLIST[0].f;
+  M.two = true; M.tr = tr; M.zoom = true; M.ms = 4; M.regs = regs(L); M.mode = S.mode; M.ch = cch.f;
   for (si = 0; si < SRC.length; si++) {
     s = SRC[si];
     if (S.src.indexOf(s.id) < 0) continue;
@@ -200,14 +200,14 @@ function gaVal(kind, ne, band, key) {
 }
 function gaTxt(v) { if (v == null || !isFinite(v)) return ''; return String(Math.round(v * 1000) / 1000); }
 function oLay() {
-  var cats = [], rg = [], meta = [], tops = [], i, j, ne, bd, s0, f, first = true;
+  var cats = [], rg = [], meta = [], tops = [], i, j, ne, bd, s0, f, first = true, ch0 = curCh();
   var vis = []; for (i = 0; i < NES.length; i++)if (S.ne.indexOf(NES[i]) >= 0) vis.push(NES[i]);
   for (i = 0; i < vis.length; i++) {
     ne = vis[i];
     if (ne === 'S1' || ne === 'S6') {
       s0 = cats.length;
       for (var pc = 0; pc < OCHPAD; pc++) {
-        if (pc === OCHMID) { cats.push(chShort(CHLIST[0].f)); meta.push({ ne: ne, f: CHLIST[0].f, och: 1 }); }
+        if (pc === OCHMID) { cats.push(chShort(ch0.f)); meta.push({ ne: ne, f: ch0.f, och: 1 }); }
         else { cats.push(''); meta.push({ ne: ne }); }
       }
       rg.push({ ne: ne, band: 'OCH', start: s0, end: s0 + OCHPAD - 1, sep: first ? null : 'ne' });
@@ -316,6 +316,99 @@ function plan(vl, i0, i1, pp, all, ms) {
 }
 function rrect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 function segDist(px, py, x1, y1, x2, y2) { var dx = x2 - x1, dy = y2 - y1, L2 = dx * dx + dy * dy; if (!L2) return Math.hypot(px - x1, py - y1); var tt = ((px - x1) * dx + (py - y1) * dy) / L2; tt = clamp(tt, 0, 1); return Math.hypot(px - (x1 + tt * dx), py - (y1 + tt * dy)); }
+/* OCM 横坐标频率标签布局（纯计算，可独立测试）：
+ * - 每个 C/L-Band 段的起始频率贴住段落左边界、终点频率贴住右边界，固定展示；
+ * - 中间频率按当前分辨率（每类像素宽 sw）动态决定展示数量并均匀分布，互不重叠；
+ * - OCH 单点频率居中展示，若与相邻固定端点标签冲突则让位。 */
+export function ocmAxisLabels(regs, meta, X, sw, plotL, plotR, measure) {
+  var out = [], boxes = [], edgePad = 2, gap = 5, segs = [], i, k, j, r, mc, t, w, cx, bc;
+  function txt(m) { return (m.och ? m.f / 1e6 : m.f / 1000).toFixed(2); }
+  function hit(b, pad) {
+    for (var q = 0; q < boxes.length; q++) if (b[0] - pad < boxes[q][1] && b[1] + pad > boxes[q][0]) return true;
+    return false;
+  }
+  /* 1) 固定端点：C/L-Band 起始频率左对齐贴左边界，终点频率贴右边界 */
+  for (i = 0; i < regs.length; i++) {
+    r = regs[i];
+    if (r.band === 'OCH') continue;
+    var seg = { r: r, x1: null, x2: null };
+    segs.push(seg);
+    var m0 = meta[r.start], xL = X(r.start) - sw / 2;
+    if (m0 && m0.f !== undefined && xL >= plotL - 0.01 && xL <= plotR) {
+      t = txt(m0); w = measure(t);
+      var px = Math.min(Math.max(xL + edgePad, plotL), Math.max(plotL, plotR - w));
+      if (!hit([px, px + w], 1)) { boxes.push([px, px + w]); out.push({ x: px, t: t, al: 'left' }); seg.x1 = px + w; }
+    }
+    var m1 = meta[r.end], xR = X(r.end) + sw / 2;
+    if (m1 && m1.f !== undefined && xR <= plotR + 0.01 && xR >= plotL) {
+      t = txt(m1); w = measure(t);
+      var ex = Math.max(Math.min(xR - edgePad, plotR) - w, plotL);
+      if (!hit([ex, ex + w], 1)) { boxes.push([ex, ex + w]); out.push({ x: ex, t: t, al: 'left' }); seg.x2 = ex; }
+    }
+  }
+  /* 2) OCH 单点频率：居中，冲突时让位 */
+  for (i = 0; i < regs.length; i++) {
+    r = regs[i];
+    if (r.band !== 'OCH') continue;
+    mc = meta[r.start + OCHMID];
+    if (!mc || mc.f === undefined) continue;
+    t = txt(mc); w = measure(t);
+    cx = X(r.start + OCHMID);
+    if (cx < plotL || cx > plotR) continue;
+    cx = Math.min(Math.max(cx, plotL + w / 2), plotR - w / 2);
+    bc = [cx - w / 2, cx + w / 2];
+    if (!hit(bc, gap / 2)) { boxes.push(bc); out.push({ x: cx, t: t, al: 'center' }); }
+  }
+  /* 3) 中间频率：按可用像素宽度自适应挑点并均匀分布 */
+  for (i = 0; i < segs.length; i++) {
+    r = segs[i].r;
+    var limL = Math.max(plotL, segs[i].x1 != null ? segs[i].x1 + gap : plotL);
+    var limR = Math.min(plotR, segs[i].x2 != null ? segs[i].x2 - gap : plotR);
+    var span = limR - limL, cs = [], wMax = 0;
+    if (!(span > 0)) continue;
+    for (k = r.start + 1; k < r.end; k++) {
+      var mk = meta[k];
+      if (!mk || mk.f === undefined) continue;
+      var xk = X(k);
+      if (xk < plotL || xk > plotR) continue;
+      var tk = txt(mk), wk = measure(tk);
+      if (wk > wMax) wMax = wk;
+      cs.push({ x: xk, t: tk, w: wk });
+    }
+    if (!cs.length || !(span > wMax)) continue;
+    var cMax = Math.min(cs.length, Math.floor((span + gap) / (wMax + gap)));
+    for (var cn = cMax; cn >= 1; cn--) {
+      var gE = (span - cn * wMax) / (cn + 1), used = {}, picks = [], ok = gE >= gap - 0.01;
+      for (j = 1; ok && j <= cn; j++) {
+        var tgx = limL + j * (gE + wMax) - wMax / 2, bi = -1, bd = 1e9;
+        for (k = 0; k < cs.length; k++) {
+          if (used[k]) continue;
+          var dd = Math.abs(cs[k].x - tgx);
+          if (dd < bd) { bd = dd; bi = k; }
+        }
+        if (bi < 0) ok = false; else { used[bi] = 1; picks.push(bi); }
+      }
+      if (!ok) continue;
+      var nb = [];
+      for (k = 0; k < picks.length; k++) {
+        var cd = cs[picks[k]], bl = cd.x - cd.w / 2, br = cd.x + cd.w / 2;
+        if (bl < limL - 0.01 || br > limR + 0.01) { ok = false; break; }
+        nb.push({ b: [bl, br], x: cd.x, t: cd.t });
+      }
+      if (!ok) continue;
+      nb.sort(function (a, b) { return a.b[0] - b.b[0]; });
+      for (k = 0; k < nb.length; k++) {
+        if (k && nb[k].b[0] - nb[k - 1].b[1] < 1.5) { ok = false; break; }
+        if (hit(nb[k].b, 1)) { ok = false; break; }
+      }
+      if (!ok) continue;
+      for (k = 0; k < nb.length; k++) { boxes.push(nb[k].b); out.push({ x: nb[k].x, t: nb[k].t, al: 'center' }); }
+      break;
+    }
+  }
+  out.sort(function (a, b) { return a.x - b.x; });
+  return out;
+}
 function drawAxis(g, W, H, M, view, AM, bg) {
   var p = P();
   if (bg) { g.fillStyle = bg; g.fillRect(0, 0, W, H); } else { g.clearRect(0, 0, W, H); }
@@ -338,28 +431,9 @@ function drawAxis(g, W, H, M, view, AM, bg) {
       g.fillText(rr.band === 'OCH' ? 'OCH' : TYLB[rr.band], cx, y2);
     }
     g.font = '600 9px ' + MO2;
-    var labW = g.measureText('188.40').width + 7;
-    var cands = [], ci2;
-    for (ci2 = 0; ci2 < M.regs.length; ci2++) {
-      var rg2 = M.regs[ci2];
-      if (rg2.band === 'OCH') { var mc = M.meta[rg2.start + OCHMID]; if (mc && mc.f !== undefined) cands.push({ x: X(rg2.start + OCHMID), f: mc.f / 1000, bnd: 1 }); continue; }
-      var stepCat = Math.max(1, Math.round(labW / Math.max(sw, 0.4)));
-      var idx3;
-      for (idx3 = rg2.start; idx3 < rg2.end; idx3 += stepCat) { var m3 = M.meta[idx3]; if (m3 && m3.f !== undefined) cands.push({ x: X(idx3), f: m3.f, bnd: 0 }); }
-      var ms4 = M.meta[rg2.start], me3 = M.meta[rg2.end];
-      if (ms4 && ms4.f !== undefined) cands.push({ x: X(rg2.start), f: ms4.f, bnd: 1 });
-      if (me3 && me3.f !== undefined) cands.push({ x: X(rg2.end), f: me3.f, bnd: 1 });
-    }
-    cands.sort(function (u, w) { return u.x - w.x; });
-    var keptF = [], lastFX2 = -1e9, ki2;
-    for (ki2 = 0; ki2 < cands.length; ki2++) {
-      var cd2 = cands[ki2];
-      if (cd2.x < AM.L - 2 || cd2.x > AM.L + AM.pw + 2) continue;
-      var need = cd2.bnd ? labW * 0.8 : labW;
-      if (cd2.x - lastFX2 >= need) { keptF.push(cd2); lastFX2 = cd2.x; }
-    }
-    g.fillStyle = p.tick; g.textAlign = 'center'; g.textBaseline = 'top';
-    for (ki2 = 0; ki2 < keptF.length; ki2++) { g.fillText((keptF[ki2].f / 1000).toFixed(2), keptF[ki2].x, y3 + 1); }
+    var flabs = ocmAxisLabels(M.regs, M.meta, X, sw, AM.L, AM.L + AM.pw, function (tx2) { return g.measureText(tx2).width; });
+    g.fillStyle = p.tick; g.textBaseline = 'top';
+    for (var li = 0; li < flabs.length; li++) { g.textAlign = flabs[li].al; g.fillText(flabs[li].t, flabs[li].x, y3 + 1); }
   } else {
     for (i = i0; i <= i1; i++) {
       var lx = X(i); if (lx < AM.L - 6 || lx > AM.L + AM.pw + 6) continue;
@@ -908,7 +982,7 @@ function bind(c) {
     cv.style.cursor = hs2 >= 0 ? 'pointer' : ((fb >= 0 && g.adaptive && !g.bands[fb].open) ? 'pointer' : (c.M.zoom ? 'grab' : 'default'));
     var head = M.cats[ix] || '', sub = '', rows = [], i3;
     if (M.two && M.t2[ix] && M.t2[ix].length) sub = M.t2[ix].map(ab).join(' · ');
-    if (M.meta) { var mm = M.meta[ix]; if (mm && mm.f !== undefined) { head = mm.ne + ' · ' + (mm.och ? 'OCH ' + chShort(mm.f) + ' L' : (mm.band === 'L' ? 'L-Band' : mm.band === 'C' ? 'C-Band' : '')) + ' · ' + head + ' THz'; sub = ''; } else if (mm) { head = mm.ne; sub = ''; } }
+    if (M.meta) { var mm = M.meta[ix]; if (mm && mm.f !== undefined) { head = mm.ne + ' · ' + (mm.och ? 'OCH ' + chShort(mm.f) + ' ' + chBand(mm.f) : (mm.band === 'L' ? 'L-Band' : mm.band === 'C' ? 'C-Band' : '')) + ' · ' + head + ' THz'; sub = ''; } else if (mm) { head = mm.ne; sub = ''; } }
     else if (M.kind === 'osnr') head = 'S6 · KEY ' + head;
     for (i3 = 0; i3 < M.ser.length; i3++) {
       var se3 = M.ser[i3];
@@ -955,7 +1029,7 @@ function buildDeltaTable() {
     if (cw && cw.parentNode) { host = document.createElement('div'); host.className = 'dtw'; host.id = 'dtable'; cw.parentNode.appendChild(host); }
     else return;
   }
-  var L = vpos(), p = P(), band = chBand(CHLIST[0].f);
+  var L = vpos(), p = P(), cch = curCh(), band = cch.b;
   if (!L.length || S.src.indexOf('tg') < 0 || S.src.indexOf('sm') < 0) { host.innerHTML = ''; return; }
   /* 固定内部行槽位：按展示顺序（默认 PORT → L → C，可切换）取当前可见类型，保证各列同类型数据水平对齐 */
   var slots = [], i, j, k, q2, OTS = ordTypes();
@@ -966,12 +1040,12 @@ function buildDeltaTable() {
   function lineHTML(ln) {
     if (!ln) return ph();
     var aa = Math.abs(ln.d), bi = eb(aa), ec = p.err[bi];
-    if (ln.t === 'OCH') return '<span class="cl" style="color:' + p.mt + ';background:' + rgba(ec, 0.10) + '">' + sgn(ln.d) + '</span>';
+    if (ln.t === 'OCH') return '<span class="cl solo" style="color:' + p.mt + ';background:' + rgba(ec, 0.10) + '">' + sgn(ln.d) + '</span>';
     var tcol = tc(ln.t);
     var letter = ln.elec ? ln.t : (ln.t === 'PORT' ? 'P' : ln.t);
     return '<span class="cl" style="color:' + tcol + ';background:' + rgba(ec, 0.10) + '"><b>' + letter + '</b> ' + sgn(ln.d) + '</span>';
   }
-  var h = '<div class="dcap">' + esc(t('dtCap')) + '</div><table class="dlt"><thead><tr><th class="rh">' + esc(t('thV')) + '</th>';
+  var h = '<div class="dcap">' + esc(tf('dtCap', chShort(cch.f) + ' ' + cch.b)) + '</div><table class="dlt"><thead><tr><th class="rh">' + esc(t('thV')) + '</th>';
   for (i = 0; i < L.length; i++) {
     var pos0 = L[i], t20 = pos0.t2 || [];
     h += '<th>' + esc(pos0.t1);
@@ -1003,7 +1077,7 @@ function buildDeltaTable() {
       }
       var out = [], has = false;
       for (j = 0; j < slots.length; j++) { var ln2 = cell[slots[j]]; if (ln2) has = true; out.push(lineHTML(ln2)); }
-      if (!has) out[mid] = '<span class="cl" style="color:' + p.mt + '">—</span>';
+      if (!has) out[mid] = '<span class="cl solo" style="color:' + p.mt + '">—</span>';
       h += '<td>' + out.join('') + '</td>';
     }
     h += '</tr>';
@@ -1301,6 +1375,7 @@ function paintRs() {
   var d = el('deck');
   if (d && d.classList.contains('min')) {
     var h = '<span class="swb"><i style="background:' + fc('tg') + '"></i>Target</span><span class="swb"><i class="ring" style="border-color:' + fc('sm') + '"></i>Sim</span>';
+    h += '<span class="nb2">CH ' + chShort(curCh().f) + ' THz · ' + curCh().b + '</span>';
     h += '<span class="nb2">' + S.ne.join(' ') + '</span>';
     h += '<span class="nb2">' + ordTypes().filter(function (x) { return S.types.indexOf(x) >= 0; }).map(function (x) { return TYLB[x]; }).join('/') + '</span>';
     h += '<span class="nb2">KEY ' + S.keys.map(function (k) { return k > 0 ? '+' + k : k; }).join(',') + '</span>';
@@ -1465,13 +1540,15 @@ function texts() {
   staticTxt();
 }
 function staticTxt() {
-  var e = qs('[data-k]'), i;
+  var e = qs('[data-k]'), i, ch = curCh(), chTxt = 'CH ' + ch.f + ' · ' + ch.b;
   for (i = 0; i < e.length; i++)e[i].textContent = t(e[i].dataset.k);
   el('mt').innerHTML = t('title');
-  el('dq').placeholder = t('search'); el('foot').textContent = t('footer');
+  var sd = el('sDataD'); if (sd) sd.textContent = tf('sDataD', ROWS.length + MID.length * FREQ.length, CHLIST.length);
+  var ebc = el('ebch'); if (ebc) ebc.textContent = chTxt;
+  el('dq').placeholder = t('search'); el('foot').textContent = tf('footer', chTxt);
   document.documentElement.lang = i18n.lang === 'zh' ? 'zh-CN' : 'en';
   document.body.dataset.lang = i18n.lang;
-  document.title = i18n.lang === 'zh' ? 'CASE-1 · 光链路 Target / Sim 分析台 · CH 186150000' : 'CASE-1 · Optical Link Target / Sim Analyzer · CH 186150000';
+  document.title = (i18n.lang === 'zh' ? 'CASE-1 · 光链路 Target / Sim 分析台 · ' : 'CASE-1 · Optical Link Target / Sim Analyzer · ') + chTxt;
 }
 function legend() {
   document.body.style.setProperty('--ols-t', olsCol('tg'));
@@ -1511,7 +1588,12 @@ function tg2(a, v) { var i = a.indexOf(v); if (i >= 0) a.splice(i, 1); else a.pu
 function toggleType(T) { tg2(S.types, T); if (!S.types.length) S.types = [T]; HOVTY = null; BSIG = ''; sync(); reAll(); toast(tf('tTy', S.types.map(function (x) { return TYLB[x]; }).join(' / '))); }
 function setKey(k) { S.keys = [k]; S.cur = k; HOVTY = null; BSIG = ''; sync(); reAll(); toast(tf('tKey', k > 0 ? '+' + k : k)); }
 function pills() {
-  var gs = el('gsrc'), i;
+  var gs = el('gsrc'), i, gch = el('gch');
+  if (gch) {
+    var oh = '';
+    for (i = 0; i < CHLIST.length; i++) oh += '<option value="' + CHLIST[i].f + '">CH ' + chShort(CHLIST[i].f) + ' THz · ' + CHLIST[i].b + '</option>';
+    gch.innerHTML = oh;
+  }
   for (i = 0; i < SRC.length; i++) {
     (function (s) {
       var da = s.kind === 'sim' ? ' stroke-dasharray="8 4"' : '';
@@ -1521,7 +1603,7 @@ function pills() {
     })(SRC[i]);
   }
   var gn = el('gne');
-  for (i = 0; i < NES.length; i++)(function (ne) { var b = pill(gn, '', '<span class="nd"></span>' + ne, function () { tg2(S.ne, ne); if (!S.ne.length) S.ne = [ne]; BSIG = ''; sync(); reAll(); }); b.dataset.n = ne; b.title = (ne === 'S1' || ne === 'S6') ? tf('neOch', ne) : tf('neMid', ne); })(NES[i]);
+  for (i = 0; i < NES.length; i++)(function (ne) { var b = pill(gn, '', '<span class="nd"></span>' + ne, function () { tg2(S.ne, ne); if (!S.ne.length) S.ne = [ne]; BSIG = ''; sync(); reAll(); }); b.dataset.n = ne; b.title = (ne === 'S1' || ne === 'S6') ? tf('neOch', ne, curCh().b) : tf('neMid', ne); })(NES[i]);
   var gt = el('gty'), OTS = ordTypes();
   for (i = 0; i < OTS.length; i++)(function (T) { var b = pill(gt, '', TYLB[T], function () { toggleType(T); }); b.dataset.t = T; })(OTS[i]);
   var gk = el('gkey');
@@ -1554,6 +1636,12 @@ function pp(b, on, col) {
   b.setAttribute('aria-pressed', on ? 'true' : 'false');
 }
 function sw(id, on) { var e = el(id); if (!e) return; var hero = e.className.indexOf('hero') >= 0, ob = e.className.indexOf('olsb') >= 0, gb = e.className.indexOf('gatb') >= 0; e.className = (on ? 'sw on' : 'sw') + (hero ? ' hero' : '') + (ob ? ' olsb' : '') + (gb ? ' gatb' : ''); e.setAttribute('aria-checked', on ? 'true' : 'false'); }
+/* 表格行高：LINK Δ 矩阵 / OCM Gain-tilt 表（CSS 变量 --ltrh / --otrh，默认最小值紧凑展示） */
+function tblH() {
+  var b = document.body.style;
+  b.setProperty('--ltrh', clamp(+S.trhL || TRH_L.def, TRH_L.min, TRH_L.max) + 'px');
+  b.setProperty('--otrh', clamp(+S.trhO || TRH_O.def, TRH_O.min, TRH_O.max) + 'px');
+}
 function sync() {
   var i, l;
   l = qs('#gsrc .pill');
@@ -1573,6 +1661,8 @@ function sync() {
     var es = qs(sg[g][0]);
     for (i = 0; i < es.length; i++) { if (es[i].dataset[sg[g][1]] === S[sg[g][2]]) es[i].classList.add('on'); else es[i].classList.remove('on'); }
   }
+  var gcs = el('gch'); if (gcs) gcs.value = String(curCh().f);
+  var chm = el('chmeta'); if (chm) chm.textContent = curCh().f + ' · ' + TYLB[curCh().b];
   legend();
   el('sdpr').value = S.dpr; el('sys').value = S.ys;
   el('rdot').value = S.dot; el('vdot').textContent = S.dot + 'px';
@@ -1580,6 +1670,12 @@ function sync() {
   el('rlw').value = S.lw; el('vlw').textContent = S.lw.toFixed(1);
   el('rla').value = S.la; el('vla').textContent = S.la + '%';
   el('rh').value = Math.round(S.hs * 100); el('vh').textContent = S.hs.toFixed(1) + '×';
+  el('rlrh').value = S.trhL; el('vlrh').textContent = S.trhL + 'px';
+  el('rorh').value = S.trhO; el('vorh').textContent = S.trhO + 'px';
+  var lrLb = el('flrh'), orLb = el('forh');
+  if (lrLb) lrLb.title = t('rowHTip');
+  if (orLb) orLb.title = t('rowHTip');
+  tblH();
   sw('wlinesL', S.linesL); sw('wlinesO', S.linesO); sw('wall', S.all); sw('wsingle', S.single); sw('wvalsL', S.valsL); sw('wvalsO', S.valsO); sw('wgrid', S.grid); sw('wols', S.ols); sw('wga', S.gaOn); sw('wYad', S.yAd); sw('wper', S.perBand);
   var a = el('fla'), b = el('flw'), anyL = S.linesL || S.linesO;
   if (a) a.classList.toggle('dim', !anyL);
@@ -1597,18 +1693,19 @@ function sync() {
   colInputs(); paintRs();
 }
 function stats() {
-  var tot = 0, i, j, k, f;
+  var tot = 0, i, j, k, f, ci = chi();
   for (i = 0; i < SRC.length; i++) {
     var d = DB[SRC[i].id];
-    if (d && d.rows) for (j = 0; j < d.rows.length; j++)for (k = 0; k < 9; k++)if (d.rows[j] && d.rows[j][k] != null) tot++;
-    if (d && d.ocm) for (j = 0; j < MID.length; j++) { var o = d.ocm[MID[j]]; if (!o) continue; for (f in o) if (o.hasOwnProperty(f)) for (k = 0; k < 9; k++)if (o[f] && o[f][k] != null) tot++; }
+    var dr0 = (d && d.rows && d.rows[ci]) || [], oc0 = (d && d.ocm && d.ocm[ci]) || null;
+    for (j = 0; j < dr0.length; j++)for (k = 0; k < 9; k++)if (dr0[j] && dr0[j][k] != null) tot++;
+    if (oc0) for (j = 0; j < MID.length; j++) { var o = oc0[MID[j]]; if (!o) continue; for (f in o) if (o.hasOwnProperty(f)) for (k = 0; k < 9; k++)if (o[f] && o[f][k] != null) tot++; }
   }
   el('cc').textContent = t('samples') + ' ' + tot.toLocaleString();
   var dr = 0, tt = 0, ba = 0, mo = 0, bd = 0;
   for (i = 0; i < DEFS.length; i++) { var c = CH[DEFS[i].id]; if (c && c.mounted) { mo++; if (c.geom) { dr += c.geom.dots; tt += c.geom.total; ba += c.geom.bars; } if (c.err) bd++; } }
   var tl = (S.theme === 'light' ? t('light') : t('dark')).replace(/^[◐◍]\s*/, '');
   var AK = activeLayer();
-  RS_LINE = t('engine') + ' · ' + tl + ' · ' + i18n.lang.toUpperCase() + ' · ' + t(S.iomode === 'all' ? 'ioAll' : S.iomode === 'in' ? 'ioIn' : 'ioOut') + ' · ' + ordTypes().filter(function (x) { return S.types.indexOf(x) >= 0; }).map(function (x) { return TYLB[x]; }).join('/') + (AK ? ' ▲' + AK : '') + (S.ols ? ' · OLS' : '') + ' · DPR ' + dpr() + '× · H ' + S.hs.toFixed(1) + '× · ' + t('renderW') + ' ' + mo + '/' + DEFS.length + ' · ' + t('dotsW') + ' ' + dr + '/' + tt + (bd ? ' · ' + t('errW') + ' ' + bd : ' · ' + t('noErr'));
+  RS_LINE = 'CH ' + chShort(curCh().f) + ' ' + curCh().b + ' · ' + t('engine') + ' · ' + tl + ' · ' + i18n.lang.toUpperCase() + ' · ' + t(S.iomode === 'all' ? 'ioAll' : S.iomode === 'in' ? 'ioIn' : 'ioOut') + ' · ' + ordTypes().filter(function (x) { return S.types.indexOf(x) >= 0; }).map(function (x) { return TYLB[x]; }).join('/') + (AK ? ' ▲' + AK : '') + (S.ols ? ' · OLS' : '') + ' · DPR ' + dpr() + '× · H ' + S.hs.toFixed(1) + '× · ' + t('renderW') + ' ' + mo + '/' + DEFS.length + ' · ' + t('dotsW') + ' ' + dr + '/' + tt + (bd ? ' · ' + t('errW') + ' ' + bd : ' · ' + t('noErr'));
   el('rs').textContent = RS_LINE;
   paintRs();
 }
@@ -1636,10 +1733,11 @@ function spy() {
 }
 function deckH() { var h = dh(), i; for (i = 0; i < SEC.length; i++) { var e = el(SEC[i]); if (e) e.style.scrollMarginTop = (h + 18) + 'px'; } }
 function recs(id) {
-  var o = [], i, j, f, d = DB[id];
+  var o = [], i, j, f, d = DB[id], ci = chi();
   if (!d) return o;
-  for (i = 0; i < ROWS.length; i++)o.push({ key: 'r' + i, ne: ROWS[i].ne, mo: ROWS[i].mo, nm: ROWS[i].nm, mt: ROWS[i].mt, band: ROWS[i].band, slot: ROWS[i].slot, v: (d.rows && d.rows[i]) ? d.rows[i] : [null, null, null, null, null, null, null, null, null] });
-  for (i = 0; i < MID.length; i++)for (j = 0; j < FREQ.length; j++) { f = FREQ[j]; o.push({ key: 'o' + MID[i] + f, ne: MID[i], mo: 'OCM', nm: 'OCM-' + (f * 1000), mt: 'OPTICAL-POWER', band: bandOf(f), slot: null, v: (d.ocm && d.ocm[MID[i]] && d.ocm[MID[i]][f]) || [null, null, null, null, null, null, null, null, null] }); }
+  var dr0 = (d.rows && d.rows[ci]) || [], oc0 = (d.ocm && d.ocm[ci]) || {};
+  for (i = 0; i < ROWS.length; i++)o.push({ key: 'r' + i, ne: ROWS[i].ne, mo: ROWS[i].mo, nm: ROWS[i].nm, mt: ROWS[i].mt, band: ROWS[i].band, slot: ROWS[i].slot, v: dr0[i] ? dr0[i] : [null, null, null, null, null, null, null, null, null] });
+  for (i = 0; i < MID.length; i++)for (j = 0; j < FREQ.length; j++) { f = FREQ[j]; o.push({ key: 'o' + MID[i] + f, ne: MID[i], mo: 'OCM', nm: 'OCM-' + (f * 1000), mt: 'OPTICAL-POWER', band: bandOf(f), slot: null, v: (oc0[MID[i]] && oc0[MID[i]][f]) || [null, null, null, null, null, null, null, null, null] }); }
   return o;
 }
 function table() {
@@ -1667,21 +1765,22 @@ function table() {
   for (i = 0; i < ins.length; i++)ins[i].addEventListener('change', function () {
     var tx = this.value.trim(), v = tx === '' ? null : parseFloat(tx);
     if (tx !== '' && !isFinite(v)) { this.value = ''; v = null; }
-    var key = this.dataset.k, ix = +this.dataset.i, d = DB[id];
+    var key = this.dataset.k, ix = +this.dataset.i, d = DB[id], ci = chi();
     if (!d) return;
-    if (key.charAt(0) === 'r') { var ri2 = +key.slice(1); if (d.rows && d.rows[ri2]) d.rows[ri2][ix] = v; }
-    else { var n2 = key.slice(1, 3), f = +key.slice(3); if (!d.ocm) d.ocm = {}; if (!d.ocm[n2]) d.ocm[n2] = {}; if (!d.ocm[n2][f]) d.ocm[n2][f] = [null, null, null, null, null, null, null, null, null]; d.ocm[n2][f][ix] = v; }
+    if (key.charAt(0) === 'r') { var ri2 = +key.slice(1); if (d.rows && d.rows[ci] && d.rows[ci][ri2]) d.rows[ci][ri2][ix] = v; }
+    else { var n2 = key.slice(1, 3), f = +key.slice(3); if (!d.ocm) d.ocm = []; if (!d.ocm[ci]) d.ocm[ci] = {}; if (!d.ocm[ci][n2]) d.ocm[ci][n2] = {}; if (!d.ocm[ci][n2][f]) d.ocm[ci][n2][f] = [null, null, null, null, null, null, null, null, null]; d.ocm[ci][n2][f][ix] = v; }
     BSIG = ''; reAll();
   });
 }
 function doTsv() {
   var id = el('ds').value || 'sm', d = DB[id]; if (!d) { toast(t('eData')); return; }
+  var ci = chi(), dr0 = (d.rows && d.rows[ci]) || [], oc0 = (d.ocm && d.ocm[ci]) || {};
   var ln = ['NE\tMO\tname/index\tleaf/metric\t' + KEYS.join('\t')], i, j, k;
-  for (i = 0; i < ROWS.length; i++) { var a = [ROWS[i].ne, ROWS[i].mo, ROWS[i].nm, ROWS[i].mt], r = d.rows && d.rows[i]; for (j = 0; j < 9; j++)a.push(!r || r[j] == null ? '-' : r[j]); ln.push(a.join('\t')); }
-  for (i = 0; i < MID.length; i++)for (j = 0; j < FREQ.length; j++) { var x = d.ocm && d.ocm[MID[i]] && d.ocm[MID[i]][FREQ[j]]; if (!x) continue; var b = [MID[i], 'OCM', 'OCM-' + (FREQ[j] * 1000), 'OPTICAL-POWER']; for (k = 0; k < 9; k++)b.push(x[k] == null ? '-' : x[k]); ln.push(b.join('\t')); }
+  for (i = 0; i < ROWS.length; i++) { var a = [ROWS[i].ne, ROWS[i].mo, ROWS[i].nm, ROWS[i].mt], r = dr0[i]; for (j = 0; j < 9; j++)a.push(!r || r[j] == null ? '-' : r[j]); ln.push(a.join('\t')); }
+  for (i = 0; i < MID.length; i++)for (j = 0; j < FREQ.length; j++) { var x = oc0[MID[i]] && oc0[MID[i]][FREQ[j]]; if (!x) continue; var b = [MID[i], 'OCM', 'OCM-' + (FREQ[j] * 1000), 'OPTICAL-POWER']; for (k = 0; k < 9; k++)b.push(x[k] == null ? '-' : x[k]); ln.push(b.join('\t')); }
   var bl = new Blob([ln.join('\n')], { type: 'text/tab-separated-values;charset=utf-8' }), a2 = document.createElement('a');
   var url = URL.createObjectURL(bl), rec = { u: url, t: 0 };
-  a2.href = url; a2.download = 'case1_' + id + '.tsv'; a2.click();
+  a2.href = url; a2.download = 'case1_' + id + '_ch' + curCh().f + '.tsv'; a2.click();
   BLURLS.push(rec);
   rec.t = setT(function () {
     try { URL.revokeObjectURL(rec.u); } catch (e) { }
@@ -1692,6 +1791,13 @@ function doTsv() {
 function fsResched() { clrT(FS_T); FS_T = setT(function () { var c = fsId ? CH[fsId] : null; if (c) sched(c); }, 360); }
 function wire() {
   var i;
+  var gch = el('gch');
+  if (gch) gch.addEventListener('change', function (e) {
+    var c = setCh(+e.target.value); S.ch = c.f;
+    BSIG = ''; HOVTY = null; HOK = null; HOL = null; HOVGA = null;
+    sync(); reAll(); safe(table, 'table');
+    toast(tf('tCh', 'CH ' + chShort(c.f) + ' THz · ' + c.b));
+  });
   function setA(k, a, m) { S[k] = a.slice(); if (!S[k].length) S[k] = fresh()[k]; HOVTY = null; BSIG = ''; sync(); reAll(); if (m) toast(m); }
   el('na').addEventListener('click', function () { setA('ne', NES, t('tAll')); });
   el('ni').addEventListener('click', function () { setA('ne', inv(S.ne, NES), t('tInv')); });
@@ -1743,6 +1849,8 @@ function wire() {
   el('sdpr').addEventListener('change', function (e) { S.dpr = e.target.value; dotsOnly(); });
   el('sys').addEventListener('change', function (e) { S.ys = e.target.value; BSIG = ''; dotsOnly(); });
   el('rh').addEventListener('input', function (e) { S.hs = clamp(+e.target.value / 100, .8, 10); el('vh').textContent = S.hs.toFixed(1) + '×'; BSIG = ''; dotsOnly(); });
+  el('rlrh').addEventListener('input', function (e) { S.trhL = clamp(+e.target.value || TRH_L.def, TRH_L.min, TRH_L.max); el('vlrh').textContent = S.trhL + 'px'; tblH(); save(); });
+  el('rorh').addEventListener('input', function (e) { S.trhO = clamp(+e.target.value || TRH_O.def, TRH_O.min, TRH_O.max); el('vorh').textContent = S.trhO + 'px'; tblH(); save(); });
   el('rdot').addEventListener('input', function (e) { S.dot = +e.target.value; el('vdot').textContent = S.dot + 'px'; dotsOnly(); });
   el('rden').addEventListener('input', function (e) { S.den = +e.target.value; el('vden').textContent = S.den; dotsOnly(); });
   el('rlw').addEventListener('input', function (e) { S.lw = clamp(+e.target.value, 1, 3); el('vlw').textContent = S.lw.toFixed(1); dotsOnly(); });
@@ -1751,7 +1859,7 @@ function wire() {
   el('wsingle').addEventListener('click', function () { S.single = !S.single; sync(); dotsOnly(); });
   el('wgrid').addEventListener('click', function () { S.grid = !S.grid; sync(); dotsOnly(); });
   el('bre').addEventListener('click', function () { BSIG = ''; for (var j = 0; j < DEFS.length; j++) { var c = CH[DEFS[j].id]; if (!c.mounted) c.mount(); else c.rebuild(); } safeStats(); toast(t('redraw')); });
-  el('brs').addEventListener('click', function () { var kl = S.lang; if (fsId) closeFS(); setState(fresh()); S.lang = kl; i18n.lang = kl; pin = false; HOVTY = null; HOK = null; HOL = null; HOVGA = null; BSIG = ''; document.body.setAttribute('data-theme', S.theme); el('crow').style.display = 'none'; legend(); sync(); reAll(); safe(table, 'table'); deckApply(); deckH(); toast(t('tReset')); });
+  el('brs').addEventListener('click', function () { var kl = S.lang; if (fsId) closeFS(); setState(fresh()); S.lang = kl; i18n.lang = kl; S.ch = setCh(S.ch).f; pin = false; HOVTY = null; HOK = null; HOL = null; HOVGA = null; BSIG = ''; document.body.setAttribute('data-theme', S.theme); el('crow').style.display = 'none'; legend(); sync(); reAll(); safe(table, 'table'); deckApply(); deckH(); toast(t('tReset')); });
   function step(d) { var ix = KEYS.indexOf(S.cur); ix = (ix + d + KEYS.length) % KEYS.length; setKey(KEYS[ix]); }
   el('kprev').addEventListener('click', function () { step(-1); });
   el('knext').addEventListener('click', function () { step(1); });
@@ -1813,6 +1921,8 @@ export function dispose() {
   document.body.style.removeProperty('--ols-s');
   document.body.style.removeProperty('--ga-g');
   document.body.style.removeProperty('--ga-a');
+  document.body.style.removeProperty('--ltrh');
+  document.body.style.removeProperty('--otrh');
   releaseMeas();
   DL = 60; LOCK = 0; pin = false; hov = false; fsOn = false; fsId = null;
   RS_LINE = ''; HOVTY = null; HOK = null; HOL = null; HOVGA = null;
@@ -1826,6 +1936,7 @@ export function start() {
   GLIFE = []; TOUTS = []; BLURLS = [];
   SR_RAF = 0; DT = 0; DOT_T = 0; JT = 0; FS_T = 0; RZ_T = 0; HASH_T = 0; INIT_T = 0;
   load();
+  S.ch = setCh(S.ch).f;
   i18n.lang = S.lang;
   document.body.setAttribute('data-theme', S.theme);
   safe(function () { cards(); pills(); table(); renderBandPanel(); buildDeltaTable(); buildGaTable(); }, 'ui');
