@@ -8,7 +8,7 @@ import { el, qs, clamp, fmt, sgn, esc, rgba, hsl, h2h, pv, ab, chShort, chBand, 
 import { t, tf, i18n } from '../i18n/index.js';
 import { S, setState, fresh, load, save, dpr, fa, normStep, releaseMeas } from '../core/state.js';
 import { P, fc, ramp, eb, tc, olsCol, resCol, FIX, PAL, bandCol, colHex, gaCol } from '../core/theme.js';
-import { ROWS, DB, setDB, ORIG, buildDB, dbOk, ridx, rv, sv, sr, ov, CHLIST, POS, psk, chi, curCh, setCh } from '../data/demo.js';
+import { ROWS, DB, setDB, ORIG, buildDB, dbOk, ridx, rvAt, sv, sr, ov, CHLIST, POS, psk, chi, curCh, chansOf, chiOf, setCh, setBandCh } from '../data/demo.js';
 import { niceStep, niceUp, axisMetrics, plotUsedPh, makeScale } from '../charts/scale.js';
 
 /* 跨模块共享的可变运行时标记 */
@@ -63,6 +63,7 @@ function hkNow() { if (HOK) return HOK; return (S.hlK === 'target' || S.hlK === 
 var DEFS = [{ id: 'link', sec: 'link', n: '01', kind: 'linkAll', h: 470, mh: 340, tk: 'sLink', sk: 'cLinkSub' }];
 (function () { var i; for (i = 0; i < KEYS.length; i++)DEFS.push({ id: 'kk' + KEYS[i], sec: 'keys', n: (i + 2 < 10 ? '0' : '') + (i + 2), kind: 'linkKey', key: KEYS[i], h: 320, mh: 300, sk: 'cKeySub', kl: KEYS[i] }); })();
 DEFS.push({ id: 'osnr', sec: 'osnr', n: '11', kind: 'osnr', h: 330, mh: 300, tk: 'cOsnr', sk: 'cOsnrSub' });
+DEFS.push({ id: 'osnrf', sec: 'osnr', n: '11b', kind: 'osnrAll', h: 330, mh: 300, tk: 'cOsnrAll', sk: 'cOsnrAllSub' });
 DEFS.push({ id: 'ocm', sec: 'ocm', n: '12', kind: 'ocmAll', h: 470, mh: 340, tk: 'cOcm', sk: 'cOcmSub' });
 (function () { var i; for (i = 0; i < KEYS.length; i++)DEFS.push({ id: 'oc' + KEYS[i], sec: 'ock', n: String(i + 13), kind: 'ocmKey', key: KEYS[i], h: 310, mh: 300, sk: 'cOckSub', kl: KEYS[i] }); })();
 function dtitle(d) { if (d.tk) return t(d.tk); var l = d.kl > 0 ? '+' + d.kl : String(d.kl); return tf(d.kind === 'linkKey' ? 'cKeyT' : 'cOckT', l); }
@@ -113,16 +114,18 @@ function bLink(d) {
         }
         M.ser.push({ nm: s.sh + '·k' + k + '·Port', c: ramp(s.id, ki), dash: kd(s.kind), kind: s.kind, vals: lv, meta: lm2, sym: 1, mul: 1, lab: {}, ty: 'PORT', gap: true, thin: 1, z: s.kind === 'target' ? 4 : 3 });
       }
-      if (S.types.indexOf('C') >= 0) {
+      /* 非当前波段放大器曲线：与当前波段同屏对比（C 模式画 L-Band，L 模式画 C-Band）；当前波段由下方 band 序列绘制（含端口/OCH），避免重复 */
+      var ob = band === 'C' ? 'L' : 'C';
+      if (S.types.indexOf(ob) >= 0) {
         var cvv = [], cm2 = [];
         for (q = 0; q < L.length; q++) {
           var pp3 = L[q];
-          key = psk(pp3, 'C');
+          key = psk(pp3, ob);
           var vv3 = key ? sv(s.id, key, ki) : null;
           cvv.push(vv3); cm2.push(key ? sr(key) : null);
           if (vv3 !== null) any = true;
         }
-        M.ser.push({ nm: s.sh + '·k' + k + '·C-Band', c: ramp(s.id, ki), dash: kd(s.kind), kind: s.kind, vals: cvv, meta: cm2, sym: 1, mul: 1, lab: {}, ty: 'C', gap: true, thin: 1, z: s.kind === 'target' ? 4 : 3 });
+        M.ser.push({ nm: s.sh + '·k' + k + '·' + TYLB[ob], c: ramp(s.id, ki), dash: kd(s.kind), kind: s.kind, vals: cvv, meta: cm2, sym: 1, mul: 1, lab: {}, ty: ob, gap: true, thin: 1, z: s.kind === 'target' ? 4 : 3 });
       }
       if (bandOn) {
         var bv = [], bm = [], bb2 = [];
@@ -156,17 +159,62 @@ function bLink(d) {
   if (!any) { M.empty = t('eData'); M.ser = []; }
   return M;
 }
+/* C / L Band 各自的当前信道索引（供 OSNR 四线读取顶部下拉框选择） */
+function bandCi(band) {
+  var f = band === 'C' ? S.chC : S.chL, ix = chiOf(f), a;
+  if (ix >= 0 && CHLIST[ix].b === band) return ix;
+  a = chansOf(band);
+  return a.length ? chiOf(a[0].f) : 0;
+}
+/* OSNR 四线配色：C 用源色（Target 蓝 / Sim 琥珀），L 用 L-Band 紫色系（Target 深 / Sim 浅） */
+function osnrCol(kind, band) {
+  if (band === 'C') return fc(kind === 'target' ? 'tg' : 'sm');
+  if (kind === 'target') return tc('L');
+  var a = h2h(tc('L'));
+  return hsl(a[0], a[1], clamp(a[2] + (S.theme === 'light' ? -12 : 10), 16, 86));
+}
+/* OSNR：Target C / Sim C / Target L / Sim L 四线，随 C / L Band 信道下拉切换（不随 -3→+5 KEY 变化） */
 function bOsnr() {
-  var M = nm('osnr'), i, j, s, idx = ridx('OSNR'), vl;
+  var M = nm('osnr'), i, j, idx = ridx('OSNR'), vl, any = false;
+  var lines = [
+    { id: 'tg', kind: 'target', band: 'C', lb: 'Target C', ci: bandCi('C'), dash: kd('target'), tagDy: -13, z: 4 },
+    { id: 'sm', kind: 'sim', band: 'C', lb: 'Sim C', ci: bandCi('C'), dash: kd('sim'), tagDy: 13, z: 3 },
+    { id: 'tg', kind: 'target', band: 'L', lb: 'Target L', ci: bandCi('L'), dash: kd('target'), tagDy: -13, z: 4 },
+    { id: 'sm', kind: 'sim', band: 'L', lb: 'Sim L', ci: bandCi('L'), dash: kd('sim'), tagDy: 13, z: 3 }
+  ];
   M.pfx = '';
   if (!S.src.length) { M.empty = t('eSrc'); return M; }
-  for (i = 0; i < KEYS.length; i++)M.cats.push(String(KEYS[i]));
+  for (i = 0; i < KEYS.length; i++) M.cats.push(String(KEYS[i]));
   M.yn = 'dB'; M.mode = 'line'; M.noAdapt = true; M.noCtl = true;
-  for (i = 0; i < SRC.length; i++) {
-    s = SRC[i]; if (S.src.indexOf(s.id) < 0) continue; vl = [];
-    for (j = 0; j < KEYS.length; j++)vl.push(rv(s.id, idx, KEYS[j] + 3));
-    M.ser.push({ nm: s.lb, c: fc(s.id), dash: kd(s.kind), kind: s.kind, vals: vl, meta: [], sym: 1, mul: 1, lab: {}, ty: null, z: s.kind === 'target' ? 4 : 3 });
+  for (i = 0; i < lines.length; i++) {
+    var ln = lines[i];
+    if (S.src.indexOf(ln.id) < 0) continue;
+    vl = [];
+    for (j = 0; j < KEYS.length; j++) { var v = rvAt(ln.id, ln.ci, idx, KEYS[j] + 3); vl.push(v); if (v != null) any = true; }
+    M.ser.push({ nm: ln.lb, c: osnrCol(ln.kind, ln.band), dash: ln.dash, kind: ln.kind, vals: vl, meta: [], sym: 1, mul: 1, lab: {}, ty: null, z: ln.z, ep: ln.lb, tagDy: ln.tagDy });
   }
+  if (!any) { M.empty = t('eData'); M.ser = []; }
+  return M;
+}
+/* OSNR · 全信道频率汇总：X=全部信道频率（升序，C+L），Y=当前所选 KEY(−3→+5) 的 OSNR 值；不随 C / L Band 信道下拉变化 */
+function bOsnrAll() {
+  var M = nm('osnrAll'), i, j, q, s, k, ki, oi = ridx('OSNR'), KS = sk(), chs = [], any = false, v;
+  M.pfx = '';
+  if (!S.src.length) { M.empty = t('eSrc'); return M; }
+  for (i = 0; i < CHLIST.length; i++) chs.push({ f: CHLIST[i].f, b: CHLIST[i].b, ci: i });
+  chs.sort(function (a, b) { return a.f - b.f; });
+  for (i = 0; i < chs.length; i++) { M.cats.push(chShort(chs[i].f)); M.t2.push([TYLB[chs[i].b]]); }
+  M.two = true; M.yn = 'dB'; M.mode = 'line'; M.noAdapt = true; M.noCtl = true;
+  for (i = 0; i < SRC.length; i++) {
+    s = SRC[i]; if (S.src.indexOf(s.id) < 0) continue;
+    for (j = 0; j < KS.length; j++) {
+      k = KS[j]; ki = k + 3;
+      var vl = [];
+      for (q = 0; q < chs.length; q++) { v = rvAt(s.id, chs[q].ci, oi, ki); vl.push(v); if (v != null) any = true; }
+      M.ser.push({ nm: s.sh + '·k' + k + '·OSNR', c: ramp(s.id, ki), dash: kd(s.kind), kind: s.kind, vals: vl, meta: [], sym: 1, mul: 1, lab: {}, ty: null, z: s.kind === 'target' ? 4 : 3 });
+    }
+  }
+  if (!any) { M.empty = t('eData'); M.ser = []; }
   return M;
 }
 var OCHPAD = 7, OCHMID = 3;
@@ -304,7 +352,7 @@ function bOcm(d) {
   if (!any) { M.empty = t('eData'); M.ser = []; }
   return M;
 }
-function build(d) { return d.kind === 'osnr' ? bOsnr() : d.kind === 'linkAll' || d.kind === 'linkKey' ? bLink(d) : bOcm(d); }
+function build(d) { return d.kind === 'osnr' ? bOsnr() : d.kind === 'osnrAll' ? bOsnrAll() : d.kind === 'linkAll' || d.kind === 'linkKey' ? bLink(d) : bOcm(d); }
 function plan(vl, i0, i1, pp, all, ms) {
   var runs = [], cur = null, i, out = [], tot = 0, r, R, st, seen, k, u = [];
   for (i = i0; i <= i1; i++) { if (vl[i] == null) { if (cur) { runs.push(cur); cur = null; } continue; } if (!cur) cur = { a: i, b: i }; else cur.b = i; }
@@ -631,7 +679,7 @@ function draw(g, W, H, M, view, hi, bg, opt) {
       if (jv == null) continue;
       dt++;
       var srcId = srcKey(s);
-      var labCol = top ? colH : (isHi ? (s.ty ? tc(s.ty) : fc(srcId)) : fc(srcId));
+      var labCol = top ? colH : (s.ep ? s.c : (isHi ? (s.ty ? tc(s.ty) : fc(srcId)) : fc(srcId)));
       var rad = S.dot * (s.mul || 1) * ad * (top ? 1.35 : (isHi ? 1.4 : 1)) / 2;
       if (ji === hi) rad *= 1.25;
       var cx = X(ji), cy2 = Y(jv);
@@ -774,6 +822,17 @@ function draw(g, W, H, M, view, hi, bg, opt) {
           if (!rep) continue;
           epTag(X(idx4), Y(rep.vals[idx4]), ei === 0 ? -1 : 1, G.ty, al3, G.kind === 'target' ? -8 : 8);
         }
+      }
+      /* 标记系列（OSNR 四线）：折线首尾标注系列名，区分 Target C / Sim C / Target L / Sim L */
+      for (i = 0; i < M.ser.length; i++) {
+        s = M.ser[i]; if (!s.ep) continue;
+        var f4 = -1, l4 = -1;
+        for (j = i0; j <= i1; j++) { if (s.vals[j] != null) { if (f4 < 0) f4 = j; l4 = j; } }
+        if (f4 < 0) continue;
+        var al4 = (AK && !matchData(s, AK)) ? 0.25 : 0.95;
+        var dy4 = s.tagDy != null ? s.tagDy : -8;
+        gaTag(X(f4), Y(s.vals[f4]), -1, s.ep, s.c, al4, dy4);
+        if (l4 !== f4) gaTag(X(l4), Y(s.vals[l4]), 1, s.ep, s.c, al4, dy4);
       }
     }
   } else {
@@ -984,6 +1043,7 @@ function bind(c) {
     if (M.two && M.t2[ix] && M.t2[ix].length) sub = M.t2[ix].map(ab).join(' · ');
     if (M.meta) { var mm = M.meta[ix]; if (mm && mm.f !== undefined) { head = mm.ne + ' · ' + (mm.och ? 'OCH ' + chShort(mm.f) + ' ' + chBand(mm.f) : (mm.band === 'L' ? 'L-Band' : mm.band === 'C' ? 'C-Band' : '')) + ' · ' + head + ' THz'; sub = ''; } else if (mm) { head = mm.ne; sub = ''; } }
     else if (M.kind === 'osnr') head = 'S6 · KEY ' + head;
+    else if (M.kind === 'osnrAll') { head = 'S6 · ' + head + ' THz'; sub = (M.t2[ix] ? M.t2[ix].map(ab).join(' · ') + ' · ' : '') + 'OSNR'; }
     for (i3 = 0; i3 < M.ser.length; i3++) {
       var se3 = M.ser[i3];
       if (se3.ga && !gaVis(se3)) continue;
@@ -1375,7 +1435,7 @@ function paintRs() {
   var d = el('deck');
   if (d && d.classList.contains('min')) {
     var h = '<span class="swb"><i style="background:' + fc('tg') + '"></i>Target</span><span class="swb"><i class="ring" style="border-color:' + fc('sm') + '"></i>Sim</span>';
-    h += '<span class="nb2">CH ' + chShort(curCh().f) + ' THz · ' + curCh().b + '</span>';
+    h += '<span class="nb2">C ' + chShort(S.chC) + ' · L ' + chShort(S.chL) + ' THz</span>';
     h += '<span class="nb2">' + S.ne.join(' ') + '</span>';
     h += '<span class="nb2">' + ordTypes().filter(function (x) { return S.types.indexOf(x) >= 0; }).map(function (x) { return TYLB[x]; }).join('/') + '</span>';
     h += '<span class="nb2">KEY ' + S.keys.map(function (k) { return k > 0 ? '+' + k : k; }).join(',') + '</span>';
@@ -1484,7 +1544,7 @@ function wireChips(host) {
 function fillLegendRow(host, kind) {
   if (!host) return;
   var isOcm = (kind === 'ocmAll' || kind === 'ocmKey');
-  host.innerHTML = '<span class="cap">' + esc(t('srcLg')) + '</span><span class="srcwrap">' + srcSVGs() + '</span>' + (kind === 'osnr' ? '' : '<span class="vsep"></span>' + lgChipsHTML(isOcm)) + (isOcm ? '<span class="vsep"></span>' + olsChipsHTML() + '<span class="vsep"></span>' + gaChipsHTML() : '');
+  host.innerHTML = '<span class="cap">' + esc(t('srcLg')) + '</span><span class="srcwrap">' + srcSVGs() + '</span>' + ((kind === 'osnr' || kind === 'osnrAll') ? '' : '<span class="vsep"></span>' + lgChipsHTML(isOcm)) + (isOcm ? '<span class="vsep"></span>' + olsChipsHTML() + '<span class="vsep"></span>' + gaChipsHTML() : '');
   wireSrc(host); wireChips(host);
 }
 function openFS(id) {
@@ -1540,7 +1600,7 @@ function texts() {
   staticTxt();
 }
 function staticTxt() {
-  var e = qs('[data-k]'), i, ch = curCh(), chTxt = 'CH ' + ch.f + ' · ' + ch.b;
+  var e = qs('[data-k]'), i, chTxt = 'C ' + S.chC + ' · L ' + S.chL;
   for (i = 0; i < e.length; i++)e[i].textContent = t(e[i].dataset.k);
   el('mt').innerHTML = t('title');
   var sd = el('sDataD'); if (sd) sd.textContent = tf('sDataD', ROWS.length + MID.length * FREQ.length, CHLIST.length);
@@ -1587,13 +1647,15 @@ function pill(host, cls, html, fn) { var b = document.createElement('button'); b
 function tg2(a, v) { var i = a.indexOf(v); if (i >= 0) a.splice(i, 1); else a.push(v); }
 function toggleType(T) { tg2(S.types, T); if (!S.types.length) S.types = [T]; HOVTY = null; BSIG = ''; sync(); reAll(); toast(tf('tTy', S.types.map(function (x) { return TYLB[x]; }).join(' / '))); }
 function setKey(k) { S.keys = [k]; S.cur = k; HOVTY = null; BSIG = ''; sync(); reAll(); toast(tf('tKey', k > 0 ? '+' + k : k)); }
+function chOptsHTML(band) {
+  var a = chansOf(band), h = '', k;
+  for (k = 0; k < a.length; k++) h += '<option value="' + a[k].f + '">CH ' + chShort(a[k].f) + ' THz · ' + band + '</option>';
+  return h;
+}
 function pills() {
-  var gs = el('gsrc'), i, gch = el('gch');
-  if (gch) {
-    var oh = '';
-    for (i = 0; i < CHLIST.length; i++) oh += '<option value="' + CHLIST[i].f + '">CH ' + chShort(CHLIST[i].f) + ' THz · ' + CHLIST[i].b + '</option>';
-    gch.innerHTML = oh;
-  }
+  var gs = el('gsrc'), i, gc = el('gchC'), gl = el('gchL');
+  if (gc) gc.innerHTML = chOptsHTML('C');
+  if (gl) gl.innerHTML = chOptsHTML('L');
   for (i = 0; i < SRC.length; i++) {
     (function (s) {
       var da = s.kind === 'sim' ? ' stroke-dasharray="8 4"' : '';
@@ -1603,7 +1665,7 @@ function pills() {
     })(SRC[i]);
   }
   var gn = el('gne');
-  for (i = 0; i < NES.length; i++)(function (ne) { var b = pill(gn, '', '<span class="nd"></span>' + ne, function () { tg2(S.ne, ne); if (!S.ne.length) S.ne = [ne]; BSIG = ''; sync(); reAll(); }); b.dataset.n = ne; b.title = (ne === 'S1' || ne === 'S6') ? tf('neOch', ne, curCh().b) : tf('neMid', ne); })(NES[i]);
+  for (i = 0; i < NES.length; i++)(function (ne) { var b = pill(gn, '', '<span class="nd"></span>' + ne, function () { tg2(S.ne, ne); if (!S.ne.length) S.ne = [ne]; BSIG = ''; sync(); reAll(); }); b.dataset.n = ne; b.title = (ne === 'S1' || ne === 'S6') ? tf('neOch', ne, 'C / L') : tf('neMid', ne); })(NES[i]);
   var gt = el('gty'), OTS = ordTypes();
   for (i = 0; i < OTS.length; i++)(function (T) { var b = pill(gt, '', TYLB[T], function () { toggleType(T); }); b.dataset.t = T; })(OTS[i]);
   var gk = el('gkey');
@@ -1661,8 +1723,9 @@ function sync() {
     var es = qs(sg[g][0]);
     for (i = 0; i < es.length; i++) { if (es[i].dataset[sg[g][1]] === S[sg[g][2]]) es[i].classList.add('on'); else es[i].classList.remove('on'); }
   }
-  var gcs = el('gch'); if (gcs) gcs.value = String(curCh().f);
-  var chm = el('chmeta'); if (chm) chm.textContent = curCh().f + ' · ' + TYLB[curCh().b];
+  var gcs = el('gchC'); if (gcs) gcs.value = String(S.chC);
+  var gcl = el('gchL'); if (gcl) gcl.value = String(S.chL);
+  var chm = el('chmeta'); if (chm) chm.textContent = 'C ' + S.chC + ' · L ' + S.chL;
   legend();
   el('sdpr').value = S.dpr; el('sys').value = S.ys;
   el('rdot').value = S.dot; el('vdot').textContent = S.dot + 'px';
@@ -1791,13 +1854,18 @@ function doTsv() {
 function fsResched() { clrT(FS_T); FS_T = setT(function () { var c = fsId ? CH[fsId] : null; if (c) sched(c); }, 360); }
 function wire() {
   var i;
-  var gch = el('gch');
-  if (gch) gch.addEventListener('change', function (e) {
-    var c = setCh(+e.target.value); S.ch = c.f;
-    BSIG = ''; HOVTY = null; HOK = null; HOL = null; HOVGA = null;
-    sync(); reAll(); safe(table, 'table');
-    toast(tf('tCh', 'CH ' + chShort(c.f) + ' THz · ' + c.b));
-  });
+  function bandChWire(id, band) {
+    var e = el(id);
+    if (!e) return;
+    e.addEventListener('change', function (ev) {
+      var c = setBandCh(band, +ev.target.value); S.ch = c.f;
+      if (band === 'C') S.chC = c.f; else S.chL = c.f;
+      BSIG = ''; HOVTY = null; HOK = null; HOL = null; HOVGA = null;
+      sync(); reAll(); safe(table, 'table');
+      toast(tf('tCh', band + ' · CH ' + chShort(c.f) + ' THz'));
+    });
+  }
+  bandChWire('gchC', 'C'); bandChWire('gchL', 'L');
   function setA(k, a, m) { S[k] = a.slice(); if (!S[k].length) S[k] = fresh()[k]; HOVTY = null; BSIG = ''; sync(); reAll(); if (m) toast(m); }
   el('na').addEventListener('click', function () { setA('ne', NES, t('tAll')); });
   el('ni').addEventListener('click', function () { setA('ne', inv(S.ne, NES), t('tInv')); });

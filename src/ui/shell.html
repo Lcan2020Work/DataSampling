@@ -17,7 +17,7 @@
         <circle cx="40" cy="19" r="4.8" fill="#c2410c" />
       </svg>
       <div>
-        <div class="eb">OPTICAL LINK ANALYZER · CASE-1 · <span id="ebch">CH 190800000 · L</span></div>
+        <div class="eb">OPTICAL LINK ANALYZER · CASE-1 · <span id="ebch">C 196.05 THz · L 186.15 THz</span></div>
         <h1 id="mt"></h1>
       </div>
       <div class="right"><span class="led"><i></i><span id="hd">—</span></span>
@@ -31,7 +31,10 @@
       <div id="db">
         <div class="row chrow">
           <div class="grp"><span class="cap hot" data-k="ch"></span>
-            <label class="f cy"><select id="gch"></select></label>
+            <span class="tag2 bc" data-k="bandC"></span>
+            <label class="f cy"><select id="gchC"></select></label>
+            <span class="tag2 bl" data-k="bandL"></span>
+            <label class="f cy"><select id="gchL"></select></label>
             <span class="tag2" id="chmeta">—</span>
             <span class="cap" data-k="chHint"></span>
           </div>
@@ -223,7 +226,7 @@
       <section class="sec" id="s-data">
         <div class="seh"><span class="tk"></span>
           <h2><em data-k="sData"></em></h2>
-          <p data-k="sDataD"></p>
+          <p id="sDataD" data-k="sDataD"></p>
         </div>
         <div class="card">
           <div class="chd"><span class="cn">DB</span>

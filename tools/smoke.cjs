@@ -22,10 +22,12 @@ function setupDOM() {
 
   /* --- Canvas 2D 桩 --- */
   const gradient = { addColorStop: function () {} };
+  const ftLog = []; /* 记录 fillText 文本，用于校验 OSNR 首尾标记等绘制内容 */
   const ctx = new Proxy({}, {
     get: function (target, prop) {
       if (prop === 'canvas') return { width: 960, height: 600 };
       if (prop === 'measureText') return function () { return { width: 10 }; };
+      if (prop === 'fillText') return function (txt) { if (txt != null) ftLog.push(String(txt)); };
       if (prop === 'createLinearGradient' || prop === 'createRadialGradient') return function () { return gradient; };
       if (prop === 'createPattern') return function () { return {}; };
       if (prop === 'getImageData') return function () { return { data: new Uint8ClampedArray(4) }; };
@@ -59,11 +61,11 @@ function setupDOM() {
   try { g.navigator = window.navigator; } catch (e) {
     Object.defineProperty(g, 'navigator', { value: window.navigator, configurable: true });
   }
-  return { dom, window };
+  return { dom, window, ftLog };
 }
 
 async function main() {
-  const { window } = setupDOM();
+  const { window, ftLog } = setupDOM();
   const errors = [];
   window.__dg = function (m) { errors.push(String(m)); };
   window.addEventListener('error', function (e) { errors.push('window.onerror: ' + (e && e.message)); });
@@ -110,7 +112,7 @@ async function main() {
     /* 1. 骨架与图表 */
     assert.strictEqual(qa('#app .wrap').length, 1, '应注入唯一 .wrap 骨架');
     const charts = qa('#app .chart');
-    assert.ok(charts.length >= 21, '图表卡片数应 >= 21，实际 ' + charts.length);
+    assert.ok(charts.length >= 22, '图表卡片数应 >= 22（新增 OSNR 全信道频率图），实际 ' + charts.length);
     const canvases = qa('#app canvas');
     assert.ok(canvases.length >= charts.length, '每张图应有 canvas，实际 ' + canvases.length);
     ok('骨架注入 · 图表 ' + charts.length + ' 张 · canvas ' + canvases.length + ' 个');
@@ -255,8 +257,11 @@ async function main() {
     assert.strictEqual(S().trhO, 14, '重置后 OCM 表格行高应恢复最小默认值 14px');
     assert.strictEqual(doc.body.style.getPropertyValue('--ltrh'), '30px', '重置后 --ltrh 应恢复 30px');
     assert.strictEqual(doc.body.style.getPropertyValue('--otrh'), '14px', '重置后 --otrh 应恢复 14px');
-    assert.strictEqual(S().ch, 190800000, '重置后信道应恢复默认第一个频率 190800000');
-    assert.strictEqual(doc.getElementById('gch').value, '190800000', '重置后信道下拉应回到第一项');
+    assert.strictEqual(S().ch, 196050000, '重置后活动信道应恢复默认 C Band 信道 196050000');
+    assert.strictEqual(S().chC, 196050000, '重置后 S.chC 应恢复默认 196050000');
+    assert.strictEqual(S().chL, 186150000, '重置后 S.chL 应恢复默认 186150000');
+    assert.strictEqual(doc.getElementById('gchC').value, '196050000', '重置后 C Band 下拉应选中 196050000');
+    assert.strictEqual(doc.getElementById('gchL').value, '186150000', '重置后 L Band 下拉应选中 186150000');
     assert.ok(qa('#app canvas').length >= charts.length, '重置后图表仍应存在');
     ok('重绘 / 重置后应用保持可用');
 
@@ -460,57 +465,179 @@ async function main() {
     assert.ok(zoomV.labs.length >= 1, '局部缩放视图应仍有频率标签');
     ok('OCM 横坐标频率：C/L-Band 起止频率贴边固定展示 · 中间按分辨率自适应（' + innerCounts[1882] + '/' + innerCounts[1400] + '/' + innerCounts[1050] + ' 个）· 无重叠');
 
-    /* 13d. 顶部 Channel 频率下拉：汇总数据中的频率、默认第一个、切换后全页联动并可切回 */
-    const gch = doc.getElementById('gch');
-    assert.ok(gch, '顶部操作栏应存在信道下拉 #gch');
-    const gchOpts = qa('#gch option');
-    assert.strictEqual(gchOpts.length, 5, '#gch 应汇总 5 个频率选项，实际 ' + gchOpts.length);
-    assert.deepStrictEqual(gchOpts.map((o) => o.value), ['190800000', '189600000', '188400000', '187350000', '186150000'], '#gch 选项应按表头从左到右的频率排列');
-    assert.strictEqual(gchOpts[0].textContent, 'CH 190.80 THz · L', '首项应展示 190.80 THz L-Band');
-    assert.strictEqual(gch.value, '190800000', '默认应选中第一个频率 190800000');
-    assert.strictEqual(S().ch, 190800000, 'S.ch 默认应为第一个频率 190800000');
+    /* 13d. 顶部 C / L Band 双 Channel 下拉：波段汇总、默认值、切换后端口/标签/数据全页联动并可切回 */
+    const gchC = doc.getElementById('gchC'), gchL = doc.getElementById('gchL');
+    assert.ok(gchC && gchL, '顶部操作栏应存在 C Band 下拉 #gchC 与 L Band 下拉 #gchL');
+    const cOpts = qa('#gchC option'), lOpts = qa('#gchL option');
+    assert.strictEqual(cOpts.length, 1, '#gchC 应汇总 1 个 C Band 频率，实际 ' + cOpts.length);
+    assert.deepStrictEqual(cOpts.map((o) => o.value), ['196050000'], '#gchC 选项应为 C Band 信道 196050000');
+    assert.strictEqual(cOpts[0].textContent, 'CH 196.05 THz · C', 'C 下拉应展示 196.05 THz C');
+    assert.strictEqual(lOpts.length, 1, '#gchL 应汇总 1 个 L Band 频率，实际 ' + lOpts.length);
+    assert.deepStrictEqual(lOpts.map((o) => o.value), ['186150000'], '#gchL 选项应为 L Band 信道 186150000');
+    assert.strictEqual(lOpts[0].textContent, 'CH 186.15 THz · L', 'L 下拉应展示 186.15 THz L');
+    assert.strictEqual(gchC.value, '196050000', '默认应选中 C Band 信道 196050000');
+    assert.strictEqual(gchL.value, '186150000', '默认应选中 L Band 信道 186150000');
+    assert.strictEqual(S().chC, 196050000, 'S.chC 默认应为 196050000');
+    assert.strictEqual(S().chL, 186150000, 'S.chL 默认应为 186150000');
+    assert.strictEqual(S().ch, 196050000, 'S.ch 默认应为当前活动信道 196050000');
     const ebch = doc.getElementById('ebch'), footEl = doc.getElementById('foot'), chmeta = doc.getElementById('chmeta');
-    assert.ok(ebch && ebch.textContent === 'CH 190800000 · L', '#ebch 应显示 CH 190800000 · L');
-    assert.ok(footEl.textContent.indexOf('CH 190800000') >= 0, '页脚应显示当前 CH 190800000');
-    assert.ok(doc.title.indexOf('CH 190800000') >= 0, 'document.title 应包含当前 CH 190800000');
-    assert.ok(chmeta && chmeta.textContent === '190800000 · L-Band', '#chmeta 应显示 190800000 · L-Band');
-    assert.strictEqual(kernel.CH['ocm'].M.meta[ocm.M.regs[0].start + 3].f, 190800000, 'OCM OCH 频率应为当前信道 190800000');
-    assert.strictEqual(kernel.CH['ocm'].M.cats[ocm.M.regs[0].start + 3], '190.80', 'OCM OCH 横坐标应显示 190.80');
-    assert.strictEqual(kernel.CH['link'].M.t2[0][0], 'OCH 190.80 L', 'LINK 首列 OCH 标签应随信道变化');
-    assert.ok(doc.querySelector('#dtable .dcap').textContent.indexOf('CH 190.80 L') >= 0, 'Δ 矩阵标题应显示 CH 190.80 L');
+    const dualTxt = 'C 196050000 · L 186150000';
+    assert.ok(ebch && ebch.textContent === dualTxt, '#ebch 应显示 C/L 双信道 ' + dualTxt);
+    assert.ok(footEl.textContent.indexOf(dualTxt) >= 0, '页脚应显示 C/L 双信道');
+    assert.ok(doc.title.indexOf(dualTxt) >= 0, 'document.title 应包含 C/L 双信道');
+    assert.ok(chmeta && chmeta.textContent === dualTxt, '#chmeta 应显示 C/L 双信道');
+    const sdTxt = doc.getElementById('sDataD').textContent;
+    assert.ok(/289/.test(sdTxt) && /×\s*2\s*(信道|channels)/i.test(sdTxt), '数据说明应显示 289 行/信道 × 2 信道：' + sdTxt);
+    assert.strictEqual(kernel.CH['ocm'].M.meta[ocm.M.regs[0].start + 3].f, 196050000, '默认 OCM OCH 频率应为 C 信道 196050000');
+    assert.strictEqual(kernel.CH['ocm'].M.cats[ocm.M.regs[0].start + 3], '196.05', '默认 OCM OCH 横坐标应显示 196.05');
+    const near = (v, w, tag) => assert.ok(v != null && Math.abs(v - w) < 0.02, tag + ' 应约为 ' + w + '，实际 ' + v);
+    const linkM0 = kernel.CH['link'].M;
+    assert.strictEqual(linkM0.ch, 196050000, 'C 模式 LINK M.ch 应为当前信道 196050000');
+    assert.strictEqual(linkM0.t2.length, 14, 'LINK 应有 14 个位置（S1 OCH … S6 OCH）');
+    assert.strictEqual(linkM0.t2[0][0], 'OCH 196.05 C', 'C 模式 LINK 首列应为 OCH 196.05 C');
+    assert.strictEqual(linkM0.t2[13][0], 'OCH 196.05 C', 'C 模式 LINK 末列应为 OCH 196.05 C');
+    assert.strictEqual(linkM0.t2[1][0], 'PORT-1-1-2SIG', 'C 模式 S1 输入端口应为 PORT-1-1-2SIG');
+    assert.strictEqual(linkM0.t2[2][0], 'PORT-1-1-2A', 'C 模式 S1 输出端口应为 PORT-1-1-2A');
+    assert.strictEqual(linkM0.t2[3][0], 'PORT-1-50-M1D1', 'C 模式 S2 输入端口应为 PORT-1-50-M1D1');
+    assert.strictEqual(linkM0.t2[12][0], 'PORT-1-50-M1D1', 'C 模式 S5 输出端口应为 PORT-1-50-M1D1');
+    assert.deepStrictEqual(linkM0.ser.map((s) => s.nm), ['T·k5·Port', 'T·k5·L-Band', 'T·k5·C-Band', 'S·k5·Port', 'S·k5·L-Band', 'S·k5·C-Band'], 'C 模式 LINK 序列应为 Port + 非当前 L-Band + 当前 C-Band 各 1 条');
+    near(linkM0.ser[2].vals[1], 4.47, 'C 模式 Target C-Band S1.SIG.IN');
+    near(linkM0.ser[2].vals[2], -0.74, 'C 模式 Target C-Band S1.A.OUT');
+    near(linkM0.ser[2].vals[3], -2.8, 'C 模式 Target C-Band S2.PORT.IN');
+    assert.ok(doc.querySelector('#dtable .dcap').textContent.indexOf('CH 196.05 C') >= 0, 'Δ 矩阵标题应显示 CH 196.05 C');
     const dtSnap = () => qa('#dtbl .ev').map((i) => i.value);
     const dtV0 = dtSnap();
     assert.ok(dtV0.some((v) => v !== ''), '明细表应有数据值');
-    /* 切换到第二个频率 189600000 */
-    gch.value = '189600000';
-    gch.dispatchEvent(new window.Event('change', { bubbles: true }));
-    await sleep(260);
-    assert.strictEqual(S().ch, 189600000, '切换后 S.ch 应为 189600000');
-    assert.strictEqual(gch.value, '189600000', '#gch 应保持选中 189600000');
-    assert.strictEqual(ebch.textContent, 'CH 189600000 · L', '切换后 #ebch 应更新');
-    assert.ok(footEl.textContent.indexOf('CH 189600000') >= 0, '切换后页脚应更新');
-    assert.ok(doc.title.indexOf('CH 189600000') >= 0, '切换后 document.title 应更新');
-    assert.strictEqual(chmeta.textContent, '189600000 · L-Band', '切换后 #chmeta 应更新');
-    assert.strictEqual(kernel.CH['ocm'].M.cats[ocm.M.regs[0].start + 3], '189.60', 'OCM OCH 横坐标应切换为 189.60');
-    assert.strictEqual(kernel.CH['ocm'].M.meta[ocm.M.regs[0].start + 3].f, 189600000, 'OCM OCH 频率应切换为 189600000');
-    assert.strictEqual(kernel.CH['link'].M.t2[0][0], 'OCH 189.60 L', 'LINK 首列 OCH 标签应切换为 189.60');
-    assert.ok(doc.querySelector('#dtable .dcap').textContent.indexOf('CH 189.60 L') >= 0, 'Δ 矩阵标题应切换为 CH 189.60 L');
-    assert.strictEqual(kernel.CH['link'].err, null, '切换信道后 LINK 重绘不应出错');
-    assert.strictEqual(kernel.CH['ocm'].err, null, '切换信道后 OCM 重绘不应出错');
-    assert.strictEqual(qa('#otable .gav').length, 32, '切换信道后 GA 表格应保持 32 项');
+    /* 切换 L Band 下拉（当前 L 仅 1 个频率，仍派发 change 触发切到 L Band 信道） */
+    gchL.value = '186150000';
+    gchL.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await sleep(300);
+    assert.strictEqual(S().ch, 186150000, '切换 L 下拉后活动信道 S.ch 应为 186150000');
+    assert.strictEqual(S().chL, 186150000, 'S.chL 应为 186150000');
+    assert.strictEqual(S().chC, 196050000, '切换 L 下拉不应改变 S.chC');
+    assert.strictEqual(gchL.value, '186150000', '#gchL 应保持选中 186150000');
+    assert.ok(ebch.textContent === dualTxt, 'L 模式下 #ebch 仍显示 C/L 双信道');
+    assert.strictEqual(chmeta.textContent, dualTxt, 'L 模式下 #chmeta 仍显示 C/L 双信道');
+    const linkM1 = kernel.CH['link'].M;
+    assert.strictEqual(linkM1.ch, 186150000, 'L 模式 LINK M.ch 应为 186150000');
+    assert.strictEqual(linkM1.t2[0][0], 'OCH 186.15 L', 'L 模式 LINK 首列应为 OCH 186.15 L');
+    assert.strictEqual(linkM1.t2[13][0], 'OCH 186.15 L', 'L 模式 LINK 末列应为 OCH 186.15 L');
+    assert.strictEqual(linkM1.t2[1][0], 'PORT-1-1-1SIG', 'L 模式 S1 输入端口应为 PORT-1-1-1SIG');
+    assert.strictEqual(linkM1.t2[2][0], 'PORT-1-1-1A', 'L 模式 S1 输出端口应为 PORT-1-1-1A');
+    assert.strictEqual(linkM1.t2[3][0], 'PORT-1-50-M33D33', 'L 模式 S2 输入端口应为 PORT-1-50-M33D33');
+    assert.strictEqual(linkM1.t2[12][0], 'PORT-1-50-M33D33', 'L 模式 S5 输出端口应为 PORT-1-50-M33D33');
+    assert.deepStrictEqual(linkM1.ser.map((s) => s.nm), ['T·k5·Port', 'T·k5·C-Band', 'T·k5·L-Band', 'S·k5·Port', 'S·k5·C-Band', 'S·k5·L-Band'], 'L 模式 LINK 序列应为 Port + 非当前 C-Band + 当前 L-Band 各 1 条');
+    near(linkM1.ser[2].vals[1], 4.63, 'L 模式 Target L-Band S1.SIG.IN');
+    near(linkM1.ser[2].vals[2], -0.4, 'L 模式 Target L-Band S1.A.OUT');
+    near(linkM1.ser[2].vals[3], -2.56, 'L 模式 Target L-Band S2.PORT.IN');
+    assert.strictEqual(kernel.CH['ocm'].M.meta[ocm.M.regs[0].start + 3].f, 186150000, 'L 模式 OCM OCH 频率应为 186150000');
+    assert.strictEqual(kernel.CH['ocm'].M.cats[ocm.M.regs[0].start + 3], '186.15', 'L 模式 OCM OCH 横坐标应显示 186.15');
+    assert.ok(doc.querySelector('#dtable .dcap').textContent.indexOf('CH 186.15 L') >= 0, 'L 模式 Δ 矩阵标题应显示 CH 186.15 L');
+    assert.strictEqual(kernel.CH['link'].err, null, '切换 L 模式后 LINK 重绘不应出错');
+    assert.strictEqual(kernel.CH['ocm'].err, null, '切换 L 模式后 OCM 重绘不应出错');
+    assert.strictEqual(qa('#otable .gav').length, 32, '切换 L 模式后 GA 表格应保持 32 项');
     const atAfter = q('#otable .gav[data-k="at|S2|L"]').value;
-    assert.ok(atAfter !== '' && isFinite(parseFloat(atAfter)), '切换信道后 Actual-tilt 应按新信道重新拟合');
+    assert.ok(atAfter !== '' && isFinite(parseFloat(atAfter)), '切换 L 模式后 Actual-tilt 应按新信道重新拟合');
     const dtV1 = dtSnap();
-    assert.notDeepStrictEqual(dtV1, dtV0, '切换信道后明细表数据值应变化');
-    /* 切回第一个频率，数据与标签恢复 */
-    gch.value = '190800000';
-    gch.dispatchEvent(new window.Event('change', { bubbles: true }));
-    await sleep(260);
-    assert.strictEqual(S().ch, 190800000, '切回后 S.ch 应恢复 190800000');
-    assert.strictEqual(ebch.textContent, 'CH 190800000 · L', '切回后 #ebch 应恢复');
-    assert.strictEqual(kernel.CH['link'].M.t2[0][0], 'OCH 190.80 L', '切回后 LINK 首列标签应恢复');
+    assert.notDeepStrictEqual(dtV1, dtV0, '切换 L 模式后明细表数据值应随信道变化');
+    /* 切回 C Band 下拉：页面恢复初始 C 模式 */
+    gchC.value = '196050000';
+    gchC.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await sleep(300);
+    assert.strictEqual(S().ch, 196050000, '切回后活动信道 S.ch 应恢复 196050000');
+    assert.ok(ebch.textContent === dualTxt, '切回后 #ebch 应保持 C/L 双信道');
+    const linkM2 = kernel.CH['link'].M;
+    assert.strictEqual(linkM2.t2[0][0], 'OCH 196.05 C', '切回后 LINK 首列应恢复 OCH 196.05 C');
+    assert.strictEqual(linkM2.t2[1][0], 'PORT-1-1-2SIG', '切回后 S1 输入端口应恢复 PORT-1-1-2SIG');
+    assert.strictEqual(linkM2.t2[3][0], 'PORT-1-50-M1D1', '切回后 S2 输入端口应恢复 PORT-1-50-M1D1');
+    assert.ok(doc.querySelector('#dtable .dcap').textContent.indexOf('CH 196.05 C') >= 0, '切回后 Δ 矩阵标题应恢复 CH 196.05 C');
     assert.deepStrictEqual(dtSnap(), dtV0, '切回后明细表数据应与初始一致');
-    ok('顶部 Channel 下拉：5 个频率 ' + gchOpts.map((o) => o.textContent).join(' / ') + ' · 默认 190.80 · 切换/切回全页联动');
+    ok('顶部 C / L Band 双下拉：C 196.05 / L 186.15 · 默认 C 模式 · 切换波段端口（2SIG/2A/M1D1 ↔ 1SIG/1A/M33D33）与图层/表格全页联动');
+
+    /* 13e. OSNR 四线（Target C / Sim C / Target L / Sim L）：折线首尾标记 · 不随 KEY 功率变化 · 仅随 C / L Band 下拉 */
+    const osnrCh = kernel.CH['osnr'];
+    assert.ok(osnrCh && osnrCh.M && osnrCh.M.ser, 'OSNR 图应已构建');
+    const osnrM = osnrCh.M;
+    assert.strictEqual(osnrM.kind, 'osnr', 'OSNR 图 kind 应为 osnr');
+    assert.deepStrictEqual(osnrM.cats, ['-3', '-2', '-1', '0', '1', '2', '3', '4', '5'], 'OSNR 横轴应为 KEY −3→+5');
+    assert.strictEqual(osnrM.ser.length, 4, '默认两源开启时 OSNR 应为 4 条折线，实际 ' + osnrM.ser.length);
+    assert.deepStrictEqual(osnrM.ser.map((s) => s.nm), ['Target C', 'Sim C', 'Target L', 'Sim L'], 'OSNR 四线名称应为 Target C / Sim C / Target L / Sim L');
+    assert.ok(osnrM.ser.every((s) => s.ep === s.nm), 'OSNR 四线应启用折线首尾标记（ep=系列名）');
+    assert.ok(osnrM.ser.every((s) => s.ty === null), 'OSNR 四线不应受 PORT/C/L 图例过滤（ty=null）');
+    assert.deepStrictEqual(osnrM.ser.map((s) => s.dash), [null, [8, 4], null, [8, 4]], 'OSNR 四线 Target 实线 / Sim 虚线');
+    const rd3 = (a) => a.map((v) => (v == null ? null : Math.round(v * 1000) / 1000));
+    const osnrExp = [
+      [23.6, 24.5, 25.5, 26.4, 27.2, 28, 28.8, 29.5, 30.1],
+      [23.44, 24.26, 25.05, 25.79, 26.46, 27.02, 27.42, 27.63, 27.56],
+      [25.7, 26.4, 27.1, 27.8, 28.4, 29, 29.4, 29.8, 30.1],
+      [25.52, 26.33, 27.12, 27.87, 28.54, 29.14, 29.63, 29.96, 30.1]
+    ];
+    osnrM.ser.forEach((s, i2) => assert.deepStrictEqual(rd3(s.vals), osnrExp[i2], s.nm + ' OSNR 数值异常：' + JSON.stringify(rd3(s.vals))));
+    assert.strictEqual(osnrM.ser[0].c, theme.fc('tg'), 'Target C 应使用 Target 源色');
+    assert.strictEqual(osnrM.ser[1].c, theme.fc('sm'), 'Sim C 应使用 Sim 源色');
+    assert.strictEqual(osnrM.ser[2].c, theme.tc('L'), 'Target L 应使用 L-Band 主色');
+    assert.notStrictEqual(osnrM.ser[3].c, osnrM.ser[2].c, 'Sim L 应使用与 Target L 不同的深浅色区分');
+    assert.strictEqual(osnrCh.err, null, 'OSNR 重绘不应出错');
+    assert.strictEqual(qa('#lgr-osnr .lgd').length, 0, 'OSNR 图例行不应包含 PORT/C/L 或源 chips');
+    assert.strictEqual(qa('#lgr-osnr .srci').length, 2, 'OSNR 图例行应保留 Target / Sim 源标识');
+    /* 绘制验证：强制重绘后 4 条线的首尾标记文本均已写入画布 */
+    ftLog.length = 0;
+    doc.getElementById('bre').click();
+    await sleep(350);
+    const osnrTxt = ftLog.join('\n');
+    ['Target C', 'Sim C', 'Target L', 'Sim L'].forEach((nm2) => assert.ok(osnrTxt.indexOf(nm2) >= 0, 'OSNR 绘制应在折线首尾标记 ' + nm2));
+    const osnrSnap = () => JSON.parse(JSON.stringify(kernel.CH['osnr'].M.ser.map((s) => s.vals)));
+    const osnrV0 = osnrSnap();
+    /* KEY 切换不改变 OSNR 四线（不跟随 −3→+5 固定功率变化） */
+    doc.getElementById('knext').click();
+    await sleep(160);
+    assert.strictEqual(S().keys.join(','), '2', 'knext 后 S.keys 应为 [2]');
+    assert.deepStrictEqual(osnrSnap(), osnrV0, 'KEY 切换不应改变 OSNR 四线数值');
+    assert.strictEqual(kernel.CH['osnr'].M.ser.length, 4, 'KEY 切换后 OSNR 仍应保持四条线');
+    q('#gkey .pill[data-y="5"]').click();
+    await sleep(160);
+    assert.deepStrictEqual(osnrSnap(), osnrV0, '切回 KEY +5 后 OSNR 四线数值应保持一致');
+    ok('OSNR 四线 Target C / Sim C / Target L / Sim L：首尾标记 · 数值正确 · 不随 −3→+5 KEY 变化');
+
+    /* 13f. 新增 OSNR 全信道频率图（osnrf）：X=全部信道频率升序（L→C） · 跟随 KEY(−3→+5) · 不随 C / L Band 下拉 */
+    const osfCh = kernel.CH['osnrf'];
+    assert.ok(osfCh && osfCh.M, '应存在 OSNR 下方的新图 #ch-osnrf');
+    assert.strictEqual(osfCh.M.kind, 'osnrAll', '全信道频率图 kind 应为 osnrAll');
+    assert.strictEqual(doc.getElementById('card-osnr').nextElementSibling.id, 'card-osnrf', '全信道频率图应紧跟在 OSNR 图下方');
+    assert.deepStrictEqual(qa('#grid-osnr .card').map((c) => c.id), ['card-osnr', 'card-osnrf'], '#grid-osnr 应仅含 osnr 与 osnrf 两张卡片');
+    assert.deepStrictEqual(osfCh.M.cats, ['186.15', '196.05'], '全信道图横轴应为全部信道频率升序 186.15 / 196.05');
+    assert.deepStrictEqual(osfCh.M.t2.map((a) => a[0]), ['L-Band', 'C-Band'], '全信道图第二行应为波段标记 L-Band / C-Band');
+    assert.strictEqual(osfCh.M.ser.length, 2, '默认选中 KEY +5 时全信道图应有 2 条线（T/S）');
+    assert.deepStrictEqual(osfCh.M.ser.map((s) => s.nm), ['T·k5·OSNR', 'S·k5·OSNR'], '全信道图序列名应为 T·k5·OSNR / S·k5·OSNR');
+    assert.deepStrictEqual(rd3(osfCh.M.ser[0].vals), [30.1, 30.1], 'Target 全信道 OSNR 应为 [30.1, 30.1]');
+    assert.deepStrictEqual(rd3(osfCh.M.ser[1].vals), [30.1, 27.56], 'Sim 全信道 OSNR 应为 [30.1, 27.56]');
+    assert.strictEqual(osfCh.err, null, '全信道图重绘不应出错');
+    assert.strictEqual(qa('#lgr-osnrf .lgd').length, 0, '全信道图图例行不应包含 PORT/C/L chips');
+    /* 跟随 KEY：All KEYs 后 2 源 × 9 KEY = 18 条线 */
+    doc.getElementById('ka').click();
+    await sleep(200);
+    assert.strictEqual(S().keys.length, 9, 'All KEYs 后 S.keys 应包含 9 个 KEY');
+    assert.strictEqual(kernel.CH['osnrf'].M.ser.length, 18, 'All KEYs 后全信道图应有 18 条线（2 源 × 9 KEY）');
+    assert.strictEqual(kernel.CH['osnrf'].M.ser[0].nm, 'T·k-3·OSNR', '全信道图应按 KEY 升序从 −3 开始');
+    assert.strictEqual(kernel.CH['osnrf'].err, null, 'All KEYs 后全信道图重绘不应出错');
+    q('#gkey .pill[data-y="5"]').click();
+    await sleep(200);
+    assert.strictEqual(kernel.CH['osnrf'].M.ser.length, 2, '切回单 KEY +5 后全信道图应恢复 2 条线');
+    /* 不跟随 C / L Band 下拉：切换下拉后全信道图横轴与数值保持不变 */
+    const osfV0 = JSON.parse(JSON.stringify([kernel.CH['osnrf'].M.cats, kernel.CH['osnrf'].M.ser.map((s) => s.vals)]));
+    const osnrV1 = osnrSnap();
+    gchL.value = '186150000';
+    gchL.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await sleep(300);
+    assert.strictEqual(S().ch, 186150000, '下拉不变性测试：S.ch 应切到 186150000');
+    assert.deepStrictEqual([kernel.CH['osnrf'].M.cats, kernel.CH['osnrf'].M.ser.map((s) => s.vals)], osfV0, '切换 C / L Band 下拉不应改变全信道图横轴与数值');
+    assert.deepStrictEqual(osnrSnap(), osnrV1, 'C / L 下拉切换后 OSNR 四线（C 读 chC、L 读 chL）数值应保持不变');
+    gchC.value = '196050000';
+    gchC.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await sleep(300);
+    assert.strictEqual(S().ch, 196050000, '切回 C 下拉后 S.ch 应恢复 196050000');
+    assert.deepStrictEqual([kernel.CH['osnrf'].M.cats, kernel.CH['osnrf'].M.ser.map((s) => s.vals)], osfV0, '切回 C 下拉后全信道图应保持不变');
+    ok('OSNR 全信道频率图：X=186.15/196.05（L→C） · 默认 T/S 2 线 · KEY All→18 线 · 不随 C / L 下拉切换');
 
     /* 14. 配色面板：4 行颜色控件（数据源 / Port·C·L / S1–S6 背景 / OLS T·S） */
     const bcol = doc.getElementById('bcol');
@@ -573,7 +700,7 @@ async function main() {
     const api2 = boot.mount('#app');
     window.__app = api2;
     await sleep(900);
-    assert.ok(qa('#app .chart').length >= 21, '重挂载后图表应重建');
+    assert.ok(qa('#app .chart').length >= 22, '重挂载后图表应重建');
     assert.ok(/series|序列/i.test(doc.getElementById('bd-link').textContent), '重挂载后状态栏应恢复');
     assert.strictEqual(qa('#crow .crowline').length, 4, '重挂载后配色面板应重建');
     assert.strictEqual(qa('#otable .gav').length, 32, '重挂载后 GA 表格应重建');

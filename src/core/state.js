@@ -1,10 +1,11 @@
 /* 全局设置状态：默认值、持久化（localStorage）、DPR 与度量画布 */
 import { NES, KEYS, TYPES, colKeyOk, TRH_L, TRH_O } from './constants.js';
 import { clamp } from './util.js';
-import { DB, setDB, ORIG, buildDB, dbOk, CHLIST } from '../data/demo.js';
+import { DB, setDB, ORIG, buildDB, dbOk, CHLIST, chansOf } from '../data/demo.js';
 
-/* ch：当前信道频率（Hz），默认取数据中的第一个频率（CHLIST[0]） */
-export const DEF = { lang: 'en', ch: CHLIST[0].f, src: ['tg', 'sm'], ne: NES.slice(), keys: [5], types: TYPES.slice(), iomode: 'all', mode: 'line', linesL: true, linesO: false, dot: 6, den: 100, lw: 1, la: 90, dpr: 'auto', valsL: true, valsO: true, grid: true, all: true, single: true, theme: 'light', cur: 1, ys: 'auto', hs: 2.2, trhL: TRH_L.def, trhO: TRH_O.def, yAd: true, yAll: false, yOv: {}, cols: {}, perBand: true, detail: 65, bandStep: {}, hlT: null, hlK: null, ols: false, olsA: 0.35, hlO: null, ord: 'PLC', gaOn: false, gaEd: { g: {}, at: {}, as: {} }, hlG: null };
+/* ch：当前信道频率（Hz，兼容旧状态）；chC / chL：C / L Band 各自选择的信道频率 */
+var CH_C0 = chansOf('C')[0] || CHLIST[0], CH_L0 = chansOf('L')[0] || CHLIST[0];
+export const DEF = { lang: 'en', ch: CHLIST[0].f, chC: CH_C0.f, chL: CH_L0.f, src: ['tg', 'sm'], ne: NES.slice(), keys: [5], types: TYPES.slice(), iomode: 'all', mode: 'line', linesL: true, linesO: false, dot: 6, den: 100, lw: 1, la: 90, dpr: 'auto', valsL: true, valsO: true, grid: true, all: true, single: true, theme: 'light', cur: 1, ys: 'auto', hs: 2.2, trhL: TRH_L.def, trhO: TRH_O.def, yAd: true, yAll: false, yOv: {}, cols: {}, perBand: true, detail: 65, bandStep: {}, hlT: null, hlK: null, ols: false, olsA: 0.35, hlO: null, ord: 'PLC', gaOn: false, gaEd: { g: {}, at: {}, as: {} }, hlG: null };
 export function fresh() { return JSON.parse(JSON.stringify(DEF)); }
 export function normStep(v) {
   if (v && typeof v === 'object' && isFinite(v.s)) return { s: +v.s, a: (v.a != null && isFinite(v.a)) ? +v.a : null, b: (v.b != null && isFinite(v.b)) ? +v.b : null };
@@ -35,6 +36,10 @@ export function load() {
     if (KEYS.indexOf(o.cur) >= 0) d.cur = o.cur;
     d.ch = CHLIST[0].f;
     for (var ci = 0; ci < CHLIST.length; ci++) if (CHLIST[ci].f === +o.ch) { d.ch = CHLIST[ci].f; break; }
+    var cs = chansOf('C'), ls = chansOf('L'), cj;
+    d.chC = (cs[0] || CHLIST[0]).f; d.chL = (ls[0] || CHLIST[0]).f;
+    for (cj = 0; cj < cs.length; cj++) if (cs[cj].f === +o.chC) { d.chC = cs[cj].f; break; }
+    for (cj = 0; cj < ls.length; cj++) if (ls[cj].f === +o.chL) { d.chL = ls[cj].f; break; }
     d.theme = o.theme === 'dark' ? 'dark' : 'light';
     d.linesL = o.linesL !== false; d.linesO = o.linesO === true; d.valsL = o.valsL !== false; d.valsO = o.valsO !== false; d.ols = o.ols === true;
     var oaa = +o.olsA; d.olsA = clamp((typeof o.olsA === 'number' && isFinite(o.olsA)) ? oaa : 0.35, 0, 1);

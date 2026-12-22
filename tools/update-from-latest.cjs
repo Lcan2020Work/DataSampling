@@ -202,8 +202,8 @@ function parseOcmFreq(nm) {
   return Math.round(num > 1e6 ? num / 1000 : num);
 }
 
-/* 旧表结构（单信道、无顶部频率分类）回退块 */
-const LEGACY_BLOCKS = [{ f: 186150000, col: 4 }];
+/* 文件名中的波段标记（cband / lband）→ 期望波段；与 src/core/util.js 的 chBand 一致：<191 THz 为 L，否则 C */
+function bandOfFreq(f) { return (f / 1e6) < 191 ? 'L' : 'C'; }
 
 /* 识别顶部信道频率块：第 1 行出现 6 位以上纯数字频率（如 190800000），且其紧邻下一行同列起为 -3..5 共 9 个 KEY 列 */
 function findBlocks(sheet) {
@@ -234,8 +234,9 @@ function findBlocks(sheet) {
   return out.length ? out : null;
 }
 
-function parseTable(sheet) {
-  const blocks = findBlocks(sheet) || LEGACY_BLOCKS;
+function parseTable(sheet, blocksOverride) {
+  const blocks = blocksOverride && blocksOverride.length ? blocksOverride : findBlocks(sheet);
+  if (!blocks || !blocks.length) throw new Error('无法识别工作表 ' + sheet.name + ' 顶部的 Channel 频率块（第 1 行频率 + 下一行 -3..5）');
   const nCh = blocks.length;
   const nonOcm = [];
   const ocm = [];
@@ -385,19 +386,24 @@ function compressOcm(map) {
   return segs.join('|');
 }
 
+function jsArr(nums) { return '[' + nums.join(', ') + ']'; }
+
 function renderDataBlock(data) {
   const L = [];
-  L.push('const CHS = [' + data.channels.join(', ') + '];');
+  L.push('const CHS = ' + jsArr(data.channels) + ';');
   L.push('export const CHLIST = CHS.map(function (f) { return { f: f, b: chBand(f) }; });');
+  L.push('export const BANDS = [' + data.bands.map(function (b) {
+    return '{ b: ' + jsSingle(b.band) + ', chs: ' + jsArr(b.channels) + ' }';
+  }).join(', ') + '];');
   L.push('export const ROWS = [];');
   L.push("function pvch(s) { var o = String(s).split('|'), i, r = []; for (i = 0; i < o.length; i++) r.push(pv(o[i])); return r; }");
-  L.push("function ar(ne, mo, nm, mt, slot, band, ts, ss) { ROWS.push({ ne: ne, mo: mo, nm: nm, mt: mt, slot: slot || null, band: band || null, t: pvch(ts), s: pvch(ss) }); }");
+  L.push("function ar(ne, mo, nm, mt, slot, band, mb, ts, ss) { ROWS.push({ ne: ne, mo: mo, nm: nm, mt: mt, slot: slot || null, band: band || null, mb: mb || null, t: pvch(ts), s: pvch(ss) }); }");
   for (let i = 0; i < data.rows.length; i++) {
     const r = data.rows[i];
     const ts = r.tVals.map(joinVals).join('|');
     const ss = r.sVals.map(joinVals).join('|');
     L.push('ar(' + [jsSingle(r.ne), jsSingle(r.mo), jsSingle(r.nm), jsSingle(r.mt),
-      r.slot ? jsSingle(r.slot) : 'null', jsSingle(r.band), jsSingle(ts), jsSingle(ss)].join(', ') + ');');
+      r.slot ? jsSingle(r.slot) : 'null', jsSingle(r.band || ''), jsSingle(r.mb || ''), jsSingle(ts), jsSingle(ss)].join(', ') + ');');
   }
   L.push('');
   L.push('const OT = [');
@@ -430,14 +436,20 @@ function emptyChVals(nCh) {
   return out;
 }
 
-function buildDemoData(sourceRel, x, stamp) {
+function buildBandData(band, sourceRel, x) {
   const t = parseTable(x.targetSheet);
-  const s = parseTable(x.simSheet);
-  if (!t.nonOcm.length) throw new Error('target 表没有可用数据行');
-  if (!s.nonOcm.length) throw new Error('sim 表没有可用数据行');
-  if (t.channels.join(',') !== s.channels.join(',')) {
-    throw new Error('target 与 sim 表的信道频率不一致：' + t.channels.join(',') + ' vs ' + s.channels.join(','));
+  for (let ci = 0; ci < t.channels.length; ci++) {
+    const f = t.channels[ci];
+    if (bandOfFreq(f) !== band) throw new Error(band + ' Band 表格中的信道频率 ' + f + ' (' + (f / 1e6).toFixed(2) + ' THz) 与文件名波段标记不一致');
   }
+  let sBlocks = findBlocks(x.simSheet);
+  if (!sBlocks) sBlocks = t.blocks; /* sim 表头无数字频率（如 lband sim 仅为文本）时沿用 target 列位 */
+  else if (sBlocks.map(function (b) { return b.f; }).join(',') !== t.channels.join(',')) {
+    throw new Error(band + ' Band target 与 sim 表头频率不一致：' + t.channels.join(',') + ' vs ' + sBlocks.map(function (b) { return b.f; }).join(','));
+  }
+  const s = parseTable(x.simSheet, sBlocks);
+  if (!t.nonOcm.length) throw new Error(band + ' Band target 表没有可用数据行');
+  if (!s.nonOcm.length) throw new Error(band + ' Band sim 表没有可用数据行');
   const nCh = t.channels.length;
 
   for (let ci = 0; ci < nCh; ci++) {
@@ -446,8 +458,8 @@ function buildDemoData(sourceRel, x, stamp) {
       const tm = t.ocm[ci].get(ne), sm = s.ocm[ci].get(ne);
       const tmMiss = tm ? FREQ.filter(function (f) { return !tm.has(f); }) : FREQ.slice();
       const smMiss = sm ? FREQ.filter(function (f) { return !sm.has(f); }) : FREQ.slice();
-      if (tmMiss.length) console.log('  [提示] CH ' + t.channels[ci] + ' target ' + ne + ' 缺少 ' + tmMiss.length + ' 个 OCM 频点（缺失按空值处理）：' + tmMiss.slice(0, 6).join(',') + (tmMiss.length > 6 ? '…' : ''));
-      if (smMiss.length) console.log('  [提示] CH ' + t.channels[ci] + ' sim ' + ne + ' 缺少 ' + smMiss.length + ' 个 OCM 频点（缺失按空值处理）：' + smMiss.slice(0, 6).join(',') + (smMiss.length > 6 ? '…' : ''));
+      if (tmMiss.length) console.log('  [提示] ' + band + ' Band CH ' + t.channels[ci] + ' target ' + ne + ' 缺少 ' + tmMiss.length + ' 个 OCM 频点（缺失按空值处理）：' + tmMiss.slice(0, 6).join(',') + (tmMiss.length > 6 ? '…' : ''));
+      if (smMiss.length) console.log('  [提示] ' + band + ' Band CH ' + t.channels[ci] + ' sim ' + ne + ' 缺少 ' + smMiss.length + ' 个 OCM 频点（缺失按空值处理）：' + smMiss.slice(0, 6).join(',') + (smMiss.length > 6 ? '…' : ''));
     }
   }
 
@@ -472,9 +484,8 @@ function buildDemoData(sourceRel, x, stamp) {
     ot.push(to); o8.push(so);
   }
   return {
+    band: band,
     sourceRel: sourceRel,
-    stamp: stamp,
-    dbv: stamp,
     channels: t.channels,
     nCh: nCh,
     targetTotal: t.dataRows, targetNonOcm: t.nonOcm.length, targetOcm: t.ocmRows,
@@ -484,13 +495,135 @@ function buildDemoData(sourceRel, x, stamp) {
   };
 }
 
+function rowKeyOf(r) { return [r.ne, r.mo, r.nm, r.mt].join('\u0001'); }
+
+/*
+ * 汇总 C / L 两个波段的数据并打波段标记：
+ *  - 信道：按波段顺序（C → L）扁平拼接，CHLIST 各项自带 b，BANDS 记录各波段信道
+ *  - ROWS：公共行（两波段同行名）合并为一行（mb=''）；波段独有行（如 S1/S2/S5 端口）分别保留并标 mb='C'/'L'
+ */
+function combineBandData(bandDatas, stamp) {
+  if (bandDatas.length > 2) throw new Error('当前脚本仅支持 C / L 两个波段文件');
+  const channels = [], offsets = [], bands = [];
+  for (let bi = 0; bi < bandDatas.length; bi++) {
+    const bd = bandDatas[bi];
+    offsets.push(channels.length);
+    for (let ci = 0; ci < bd.nCh; ci++) {
+      const f = bd.channels[ci];
+      if (channels.indexOf(f) >= 0) throw new Error('信道频率重复：' + f);
+      channels.push(f);
+    }
+    bands.push({ band: bd.band, channels: bd.channels.slice(), nCh: bd.nCh });
+  }
+  const totalCh = channels.length;
+  const keyLists = bandDatas.map(function (bd) {
+    return bd.rows.map(function (r) { return { k: rowKeyOf(r), r: r }; });
+  });
+  const base = keyLists[0], baseSet = new Set(base.map(function (x) { return x.k; }));
+  const rowMaps = bandDatas.map(function (bd) {
+    const m = {};
+    for (let i = 0; i < bd.rows.length; i++) {
+      const k = rowKeyOf(bd.rows[i]);
+      if (m[k]) throw new Error(bd.band + ' Band 行重复：' + k.replace(/\u0001/g, ' / '));
+      m[k] = bd.rows[i];
+    }
+    return m;
+  });
+  const out = [];
+  function blankFull() {
+    const a = [];
+    for (let ci = 0; ci < totalCh; ci++) a.push([null, null, null, null, null, null, null, null, null]);
+    return a;
+  }
+  function emit(mb, metaRow, srcRows) {
+    const tVals = blankFull(), sVals = blankFull();
+    for (let q = 0; q < srcRows.length; q++) {
+      const bi = srcRows[q].bi, r = srcRows[q].r, off = offsets[bi], n = bandDatas[bi].nCh;
+      for (let ci = 0; ci < n; ci++) { tVals[off + ci] = r.tVals[ci].slice(); sVals[off + ci] = r.sVals[ci].slice(); }
+    }
+    out.push({
+      ne: metaRow.ne, mo: metaRow.mo, nm: metaRow.nm, mt: metaRow.mt,
+      slot: metaRow.slot, band: metaRow.band, mb: mb || '',
+      tVals: tVals, sVals: sVals
+    });
+  }
+  if (bandDatas.length === 1) {
+    for (let i = 0; i < base.length; i++) emit('', base[i].r, [{ bi: 0, r: base[i].r }]);
+  } else {
+    const other = bandDatas[1], otherList = keyLists[1], otherMap = rowMaps[1];
+    const commonBase = base.filter(function (x) { return !!otherMap[x.k]; }).map(function (x) { return x.k; });
+    const commonOther = otherList.filter(function (x) { return baseSet.has(x.k); }).map(function (x) { return x.k; });
+    if (commonBase.join('\u0002') !== commonOther.join('\u0002')) throw new Error('两个波段的公共行顺序不一致，无法对齐合并');
+    let j = 0;
+    for (let i = 0; i < base.length; i++) {
+      const item = base[i], k = item.k;
+      if (otherMap[k]) {
+        while (j < otherList.length && otherList[j].k !== k) {
+          const oj = otherList[j];
+          if (!baseSet.has(oj.k)) emit(other.band, oj.r, [{ bi: 1, r: oj.r }]);
+          j++;
+        }
+        if (j >= otherList.length) throw new Error('公共行定位失败：' + k.replace(/\u0001/g, ' / '));
+        emit('', item.r, [{ bi: 0, r: item.r }, { bi: 1, r: otherMap[k] }]);
+        j++;
+      } else {
+        emit(bandDatas[0].band, item.r, [{ bi: 0, r: item.r }]);
+      }
+    }
+    while (j < otherList.length) {
+      const oj = otherList[j];
+      if (!baseSet.has(oj.k)) emit(other.band, oj.r, [{ bi: 1, r: oj.r }]);
+      j++;
+    }
+  }
+  /* 自检：每个波段原始行都必须完整映射进合并结果（按波段信道列位核对） */
+  for (let bi = 0; bi < bandDatas.length; bi++) {
+    const bd = bandDatas[bi], off = offsets[bi];
+    for (let i = 0; i < bd.rows.length; i++) {
+      const br = bd.rows[i], k = rowKeyOf(br);
+      let found = null;
+      for (let q = 0; q < out.length; q++) {
+        const o = out[q];
+        if (o.mb && o.mb !== bd.band) continue;
+        if (rowKeyOf(o) === k) { found = o; break; }
+      }
+      if (!found) throw new Error('合并行缺少 ' + bd.band + ' Band 数据：' + k.replace(/\u0001/g, ' / '));
+      for (let ci = 0; ci < bd.nCh; ci++) {
+        for (let kk = 0; kk < 9; kk++) {
+          if (!checkVal(found.tVals[off + ci][kk], br.tVals[ci][kk])) throw new Error('合并行 ' + bd.band + ' Band target 数值不一致：' + br.ne + ' ' + br.nm + ' ' + br.mt + ' [' + kk + ']');
+          if (!checkVal(found.sVals[off + ci][kk], br.sVals[ci][kk])) throw new Error('合并行 ' + bd.band + ' Band sim 数值不一致：' + br.ne + ' ' + br.nm + ' ' + br.mt + ' [' + kk + ']');
+        }
+      }
+    }
+  }
+  const ot = [], o8 = [];
+  for (let bi = 0; bi < bandDatas.length; bi++) {
+    for (let ci = 0; ci < bandDatas[bi].nCh; ci++) { ot.push(bandDatas[bi].ot[ci]); o8.push(bandDatas[bi].o8[ci]); }
+  }
+  return {
+    sourceRel: bandDatas.map(function (b) { return b.sourceRel; }).join(' + '),
+    stamp: stamp,
+    dbv: stamp,
+    bands: bands,
+    bandData: bandDatas,
+    channels: channels,
+    nCh: totalCh,
+    rows: out,
+    ot: ot,
+    o8: o8
+  };
+}
+
 function renderDemoFile(oldText, data) {
-  const chTxt = data.channels.map(function (f) { return f + ' (' + (f / 1e6).toFixed(2) + ' THz)'; }).join(' / ');
-  const header = '/* 内置演示数据：' + data.targetTotal + ' 行逐行扫描 × ' + data.nCh + ' 个信道频率 + OCM 64 通道频谱 + 位置拓扑\n' +
-    ' * 数据源：' + data.sourceRel + '\n' +
-    ' *   信道频率（' + data.nCh + ' 个）：' + chTxt + '\n' +
-    ' *   target_case1_samples: ' + data.targetTotal + ' 行（' + data.targetNonOcm + ' 行网元/端口/放大/OCH + ' + data.targetOcm + ' 行 OCM）× ' + data.nCh + ' 信道\n' +
-    ' *   sim_case1_samples:    ' + data.simTotal + ' 行（' + data.simNonOcm + ' 行 + ' + data.simOcm + ' 行 OCM）× ' + data.nCh + ' 信道\n' +
+  let header = '/* 内置演示数据：C/L 双波段汇总 × ' + data.nCh + ' 个信道频率 + OCM 64 通道频谱 + 位置拓扑\n';
+  for (let bi = 0; bi < data.bandData.length; bi++) {
+    const b = data.bandData[bi];
+    const chTxt = b.channels.map(function (f) { return f + ' (' + (f / 1e6).toFixed(2) + ' THz)'; }).join(' / ');
+    header += ' *   ' + b.band + ' Band：' + b.sourceRel + '\n' +
+      ' *     Channel（' + b.nCh + ' 个）：' + chTxt + '\n' +
+      ' *     target: ' + b.targetTotal + ' 行（' + b.targetNonOcm + ' 非 OCM + ' + b.targetOcm + ' OCM）· sim: ' + b.simTotal + ' 行（' + b.simNonOcm + ' 非 OCM + ' + b.simOcm + ' OCM）\n';
+  }
+  header += ' * 波段标记：CHLIST[].b / BANDS / ROWS[].mb（两波段公共行 mb=null，波段独有端口行标 C/L）\n' +
     ' * 由 tools/update-from-latest.cjs 自动生成（' + data.stamp + '）\n' +
     ' * 对外只暴露数据与查询函数；DB 允许整体替换（编辑 / 还原），故提供 setDB。\n' +
     ' */\n';
@@ -525,15 +658,22 @@ async function verifyDemo(data) {
   for (let ci = 0; ci < data.channels.length; ci++) {
     const ch = mod.CHLIST[ci];
     if (!ch || ch.f !== data.channels[ci]) throw new Error('校验失败：CHLIST[' + ci + '] 频率不一致');
-    if (ch.b !== ((ch.f / 1e6) < 191 ? 'L' : 'C')) throw new Error('校验失败：CHLIST[' + ci + '] 波段不一致');
+    if (ch.b !== bandOfFreq(ch.f)) throw new Error('校验失败：CHLIST[' + ci + '] 波段不一致');
+  }
+  if (!mod.BANDS || mod.BANDS.length !== data.bands.length) throw new Error('校验失败：BANDS 波段数不一致');
+  for (let bi = 0; bi < data.bands.length; bi++) {
+    const b = data.bands[bi], mb = mod.BANDS[bi];
+    if (!mb || mb.b !== b.band || !mb.chs || mb.chs.join(',') !== b.channels.join(',')) throw new Error('校验失败：BANDS[' + bi + '] 与 ' + b.band + ' Band 信道不一致');
   }
   if (!mod.DB.ch || mod.DB.ch.join(',') !== data.channels.join(',')) throw new Error('校验失败：DB.ch 与信道列表不一致');
   if (mod.curCh().f !== data.channels[0] || mod.chi() !== 0) throw new Error('校验失败：默认信道应为第一频率');
+  if (mod.curBand() !== data.bands[0].band) throw new Error('校验失败：默认波段应为第一波段');
   if (mod.ROWS.length !== data.rows.length) throw new Error('校验失败：ROWS 行数不一致 ' + mod.ROWS.length + ' ≠ ' + data.rows.length);
   for (let i = 0; i < data.rows.length; i++) {
     const r = data.rows[i], m = mod.ROWS[i];
     if (m.ne !== r.ne || m.mo !== r.mo || m.nm !== r.nm || m.mt !== r.mt) throw new Error('校验失败：第 ' + i + ' 行元信息不一致');
     if (m.slot !== r.slot || (m.band || '') !== (r.band || '')) throw new Error('校验失败：第 ' + i + ' 行 slot/band 不一致');
+    if ((m.mb || '') !== (r.mb || '')) throw new Error('校验失败：第 ' + i + ' 行波段标记 mb 不一致');
     if (!m.t || m.t.length !== data.nCh || !m.s || m.s.length !== data.nCh) throw new Error('校验失败：第 ' + i + ' 行信道维度错误');
     for (let ci = 0; ci < data.nCh; ci++) {
       for (let k = 0; k < 9; k++) {
@@ -542,9 +682,19 @@ async function verifyDemo(data) {
       }
     }
   }
+  const offsets = [];
+  let acc = 0;
+  for (let bi = 0; bi < data.bandData.length; bi++) { offsets.push(acc); acc += data.bandData[bi].nCh; }
+  function srcOcmMap(si, ci) {
+    for (let bi = data.bandData.length - 1; bi >= 0; bi--) {
+      const bd = data.bandData[bi];
+      if (ci >= offsets[bi] && ci < offsets[bi] + bd.nCh) return (si === 0 ? bd.tOcm : bd.sOcm)[ci - offsets[bi]];
+    }
+    return null;
+  }
   const srcIds = ['tg', 'sm'];
   for (let si = 0; si < srcIds.length; si++) {
-    const sid = srcIds[si], srcMaps = si === 0 ? data.tOcm : data.sOcm, sd = mod.DB[sid];
+    const sid = srcIds[si], sd = mod.DB[sid];
     if (!sd || !Array.isArray(sd.rows) || sd.rows.length !== data.nCh) throw new Error('校验失败：DB.' + sid + '.rows 信道数错误');
     if (!sd.ocm || sd.ocm.length !== data.nCh) throw new Error('校验失败：DB.' + sid + '.ocm 信道数错误');
     for (let ci = 0; ci < data.nCh; ci++) {
@@ -558,23 +708,74 @@ async function verifyDemo(data) {
           if (!checkVal(got[k], numOrNull(exp[k]))) throw new Error('校验失败：DB.' + sid + '.rows[' + ci + '][' + i + '][' + k + ']');
         }
       }
+      const srcMap = srcOcmMap(si, ci);
       for (let i = 0; i < MID.length; i++) {
-        const ne = MID[i], srcMap = srcMaps[ci].get(ne), got = sd.ocm[ci] && sd.ocm[ci][ne];
+        const ne = MID[i], got = sd.ocm[ci] && sd.ocm[ci][ne];
         if (!got) throw new Error('校验失败：DB.' + sid + '.ocm[' + ci + '].' + ne + ' 缺失');
         const keys = Object.keys(got);
         if (keys.length !== FREQ.length) throw new Error('校验失败：DB.' + sid + '.ocm[' + ci + '].' + ne + ' 频点数 ' + keys.length);
+        const m = srcMap && srcMap.get(ne);
         for (let f = 0; f < FREQ.length; f++) {
           const freq = FREQ[f];
           const arr = got[freq];
           if (!arr || arr.length !== 9) throw new Error('校验失败：DB.' + sid + '.ocm[' + ci + '].' + ne + '[' + freq + ']');
           for (let k = 0; k < 9; k++) {
-            const expect = srcMap && srcMap.get(freq) ? numOrNull(srcMap.get(freq)[k]) : null;
+            const expect = m && m.get(freq) ? numOrNull(m.get(freq)[k]) : null;
             if (!checkVal(arr[k], expect)) throw new Error('校验失败：OCM CH ' + data.channels[ci] + ' ' + sid + ' ' + ne + ' ' + freq + '[' + k + ']');
           }
         }
       }
     }
   }
+  /* 双波段模型接口：波段切换 / 端口联动 / 按波段取行 / 按信道索引取数 */
+  const portExp = {
+    C: { 'S1.IN.E': 'PORT-1-1-2SIG', 'S1.OUT.E': 'PORT-1-1-2A', 'S2.IN.P': 'PORT-1-50-M1D1', 'S5.OUT.P': 'PORT-1-50-M1D1' },
+    L: { 'S1.IN.E': 'PORT-1-1-1SIG', 'S1.OUT.E': 'PORT-1-1-1A', 'S2.IN.P': 'PORT-1-50-M33D33', 'S5.OUT.P': 'PORT-1-50-M33D33' }
+  };
+  for (let bi = 0; bi < data.bandData.length; bi++) {
+    const bd = data.bandData[bi];
+    for (let lc = 0; lc < bd.nCh; lc++) {
+      const f = bd.channels[lc], ci = mod.chiOf(f);
+      if (ci < 0) throw new Error('校验失败：chiOf 无法识别信道 ' + f);
+      const ret = mod.setBandCh(bd.band, f);
+      if (!ret || ret.f !== f || ret.b !== bd.band) throw new Error('校验失败：setBandCh(' + bd.band + ', ' + f + ') 返回值错误');
+      if (mod.curBand() !== bd.band || mod.curCh().f !== f || mod.chi() !== ci) throw new Error('校验失败：切换 ' + bd.band + ' / ' + f + ' 后状态错误');
+      const expLabel = 'OCH ' + (f / 1e6).toFixed(2) + ' ' + bd.band;
+      if (mod.chLabel() !== expLabel) throw new Error('校验失败：chLabel 应为 ' + expLabel + '，实际 ' + mod.chLabel());
+      const pe = portExp[bd.band];
+      for (const pid in pe) {
+        if (!Object.prototype.hasOwnProperty.call(pe, pid)) continue;
+        const pos = mod.POS.filter(function (p) { return p.id === pid; })[0];
+        if (!pos || !pos.t2 || pos.t2[0] !== pe[pid]) throw new Error('校验失败：' + bd.band + ' Band 端口 ' + pid + ' 应为 ' + pe[pid] + '，实际 ' + (pos && pos.t2 ? pos.t2.join('/') : '无'));
+      }
+      if (mod.POS[0].t2[0] !== expLabel || mod.POS[mod.POS.length - 1].t2[0] !== expLabel) throw new Error('校验失败：OCH 位置标签未同步为 ' + expLabel);
+      const s1rid = mod.ridx('S1.SIG.IN', bd.band);
+      if (s1rid < 0 || mod.ROWS[s1rid].mb !== bd.band) throw new Error('校验失败：' + bd.band + ' Band ridx(S1.SIG.IN) 未命中波段独有行');
+      const bdS1 = bd.rows.filter(function (r) { return r.slot === 'S1.SIG.IN'; })[0];
+      if (!bdS1) throw new Error('校验失败：' + bd.band + ' Band 缺少 S1.SIG.IN 行');
+      for (let k = 0; k < 9; k++) {
+        if (!checkVal(mod.sv('tg', 'S1.SIG.IN', k), numOrNull(bdS1.tVals[lc][k]))) throw new Error('校验失败：sv ' + bd.band + ' S1.SIG.IN target[' + k + '] 与原始表不一致');
+        if (!checkVal(mod.sv('sm', 'S1.SIG.IN', k), numOrNull(bdS1.sVals[lc][k]))) throw new Error('校验失败：sv ' + bd.band + ' S1.SIG.IN sim[' + k + '] 与原始表不一致');
+      }
+      const orid = mod.ridx('OSNR');
+      const bdOsnr = bd.rows.filter(function (r) { return r.mt === 'OSNR'; })[0];
+      if (orid < 0 || !bdOsnr) throw new Error('校验失败：缺少 OSNR 行');
+      for (let k = 0; k < 9; k++) {
+        if (!checkVal(mod.rv('tg', orid, k), numOrNull(bdOsnr.tVals[lc][k]))) throw new Error('校验失败：rv ' + bd.band + ' OSNR target[' + k + '] 与原始表不一致');
+        if (!checkVal(mod.rv('sm', orid, k), numOrNull(bdOsnr.sVals[lc][k]))) throw new Error('校验失败：rv ' + bd.band + ' OSNR sim[' + k + '] 与原始表不一致');
+      }
+      /* OCM map 的频点键为 kHz 级数字（如 186150） */
+      const sm2 = bd.tOcm[lc].get('S2'), ocmExp = sm2 && sm2.get(186150) ? numOrNull(sm2.get(186150)[3]) : null;
+      if (!checkVal(mod.ov('tg', 'S2', 186150, 3), ocmExp)) throw new Error('校验失败：ov ' + bd.band + ' S2@186150[3] 与原始表不一致');
+      for (let k = 0; k < 9; k++) {
+        if (!checkVal(mod.rvAt('tg', ci, orid, k), numOrNull(data.rows[orid].tVals[ci][k]))) throw new Error('校验失败：rvAt ' + bd.band + ' OSNR target[' + k + ']');
+      }
+      if (!checkVal(mod.ovAt('tg', ci, 'S2', 186150, 3), ocmExp)) throw new Error('校验失败：ovAt ' + bd.band + ' S2@186150[3]');
+    }
+    const chs = mod.chansOf(bd.band).map(function (c) { return c.f; }).join(',');
+    if (chs !== bd.channels.join(',')) throw new Error('校验失败：chansOf(' + bd.band + ') 应为 ' + bd.channels.join(','));
+  }
+  mod.setBandCh(data.bands[0].band, data.bands[0].channels[0]);
   return mod;
 }
 
@@ -588,7 +789,8 @@ function stampNow() {
     pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds());
 }
 
-function pickLatestXlsx() {
+/* 按文件名中的 cband / lband 标记区分双波段表格；同波段多份取最新加入的一份 */
+function pickBandFiles() {
   if (!fs.existsSync(LATEST_DIR)) {
     fs.mkdirSync(LATEST_DIR, { recursive: true });
     throw new Error('缺少目录 src/data/latest，请先把 Excel 表格放入后重试');
@@ -602,11 +804,24 @@ function pickLatestXlsx() {
     })
     .sort(function (a, b) { return b.mtime - a.mtime; });
   if (!files.length) throw new Error('src/data/latest 下没有 .xlsx 文件，请先放入采样表');
-  if (files.length > 1) {
-    console.log('提示：src/data/latest 中有 ' + files.length + ' 份表格，已选择最新加入的一份：' + files[0].name);
-    for (let i = 1; i < files.length; i++) console.log('      忽略：' + files[i].name);
+  const picks = {}, ignored = [];
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i], nm = f.name;
+    let band = null;
+    if (/cband/i.test(nm)) band = 'C';
+    else if (/lband/i.test(nm)) band = 'L';
+    if (!band) { ignored.push(nm + '（文件名缺少 cband / lband 标记）'); continue; }
+    if (picks[band]) { ignored.push(nm + '（同波段已有更新的 ' + picks[band].name + '）'); continue; }
+    picks[band] = f;
   }
-  return files[0];
+  if (ignored.length) {
+    console.log('  忽略：');
+    for (let i = 0; i < ignored.length; i++) console.log('       ' + ignored[i]);
+  }
+  if (!picks.C && !picks.L) throw new Error('src/data/latest 中未找到文件名含 cband / lband 标记的表格');
+  if (!picks.C) console.log('  [提示] 未找到 C Band 表格（文件名需含 cband），仅生成 L Band 数据');
+  if (!picks.L) console.log('  [提示] 未找到 L Band 表格（文件名需含 lband），仅生成 C Band 数据');
+  return picks;
 }
 
 function pickSheet(sheets, kind) {
@@ -628,22 +843,33 @@ async function main() {
   const noBuild = args.indexOf('--no-build') >= 0;
 
   console.log('▶ 扫描最新表格目录：src/data/latest');
-  const picked = pickLatestXlsx();
-  console.log('  使用表格：' + picked.name);
-
-  const wb = readXlsx(picked.path);
-  console.log('  工作表：' + wb.sheets.map(function (s) { return s.name + '(' + s.rows.length + ')'; }).join(' | '));
-  const targetSheet = pickSheet(wb.sheets, 'target');
-  const simSheet = pickSheet(wb.sheets, 'sim');
-  if (!targetSheet || !simSheet) throw new Error('未找到 target / sim 数据表');
-
+  const picks = pickBandFiles();
   const stamp = stampNow();
-  const sourceRel = path.relative(ROOT, picked.path).replace(/\\/g, '/');
-  const data = buildDemoData(sourceRel, { targetSheet: targetSheet, simSheet: simSheet }, stamp);
+  const bandDatas = [];
+  const order = ['C', 'L'];
+  for (let oi = 0; oi < order.length; oi++) {
+    const band = order[oi], picked = picks[band];
+    if (!picked) continue;
+    console.log('  [' + band + ' Band] 使用表格：' + picked.name);
+    const wb = readXlsx(picked.path);
+    console.log('  工作表：' + wb.sheets.map(function (s) { return s.name + '(' + s.rows.length + ')'; }).join(' | '));
+    const targetSheet = pickSheet(wb.sheets, 'target');
+    const simSheet = pickSheet(wb.sheets, 'sim');
+    if (!targetSheet || !simSheet) throw new Error(band + ' Band 表格中未找到 target / sim 数据表');
+    const sourceRel = path.relative(ROOT, picked.path).replace(/\\/g, '/');
+    const bd = buildBandData(band, sourceRel, { targetSheet: targetSheet, simSheet: simSheet });
+    console.log('  ' + band + ' Band 信道频率（' + bd.nCh + '）：' + bd.channels.map(function (f) { return f + ' (' + (f / 1e6).toFixed(2) + ' THz)'; }).join(', '));
+    console.log('  ' + band + ' Band 解析结果：target ' + bd.targetTotal + ' 行（' + bd.targetNonOcm + ' 非 OCM + ' + bd.targetOcm + ' OCM），sim ' +
+      bd.simTotal + ' 行（' + bd.simNonOcm + ' 非 OCM + ' + bd.simOcm + ' OCM），合并 ' + bd.rows.length + ' 行');
+    bandDatas.push(bd);
+  }
 
-  console.log('  信道频率（' + data.nCh + '）：' + data.channels.map(function (f) { return f + ' (' + (f / 1e6).toFixed(2) + ' THz)'; }).join(', '));
-  console.log('  解析结果：target ' + data.targetTotal + ' 行（' + data.targetNonOcm + ' 非 OCM + ' + data.targetOcm + ' OCM），sim ' +
-    data.simTotal + ' 行（' + data.simNonOcm + ' 非 OCM + ' + data.simOcm + ' OCM），合并 ' + data.rows.length + ' 行 × ' + data.nCh + ' 信道逐行数据');
+  const data = combineBandData(bandDatas, stamp);
+  const nShared = data.rows.filter(function (r) { return !r.mb; }).length;
+  const nC = data.rows.filter(function (r) { return r.mb === 'C'; }).length;
+  const nL = data.rows.filter(function (r) { return r.mb === 'L'; }).length;
+  console.log('  汇总：' + data.nCh + ' 个信道（' + data.bands.map(function (b) { return b.band + ' ' + b.nCh; }).join(' + ') + '）· ROWS ' + data.rows.length +
+    ' 行（公共 ' + nShared + ' + C 独有 ' + nC + ' + L 独有 ' + nL + '）× ' + data.nCh + ' 信道逐行数据');
 
   const oldText = fs.readFileSync(DEMO_JS, 'utf8');
   const newText = renderDemoFile(oldText, data);
@@ -655,7 +881,7 @@ async function main() {
     fs.writeFileSync(DEMO_JS, oldText, 'utf8');
     throw e;
   }
-  console.log('✔ 已更新 src/data/demo.js（ROWS / CHS / OT / O8 / DBV=' + data.dbv + '）');
+  console.log('✔ 已更新 src/data/demo.js（ROWS / CHS / CHLIST / BANDS / OT / O8 / DBV=' + data.dbv + '）');
 
   if (noBuild) {
     console.log('已跳过构建（--no-build）');

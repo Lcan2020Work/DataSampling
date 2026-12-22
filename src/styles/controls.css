@@ -682,7 +682,17 @@ body[data-theme=dark] .sw.gatb.on {
   border-color: rgba(61, 220, 255, .45)
 }
 
-#gch {
-  min-width: 190px;
+#gch, #gchC, #gchL {
+  min-width: 170px;
   cursor: pointer
+}
+
+.row.chrow .tag2.bc {
+  color: var(--cy);
+  border-color: rgba(61, 220, 255, .45)
+}
+
+.row.chrow .tag2.bl {
+  color: var(--vi);
+  border-color: rgba(160, 139, 255, .55)
 }
