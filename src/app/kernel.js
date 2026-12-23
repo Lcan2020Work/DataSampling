@@ -8,7 +8,7 @@ import { el, qs, clamp, fmt, sgn, esc, rgba, hsl, h2h, pv, ab, chShort, chBand, 
 import { t, tf, i18n } from '../i18n/index.js';
 import { S, setState, fresh, load, save, dpr, fa, normStep, releaseMeas } from '../core/state.js';
 import { P, fc, ramp, eb, tc, olsCol, resCol, FIX, PAL, bandCol, colHex, gaCol } from '../core/theme.js';
-import { ROWS, DB, setDB, ORIG, buildDB, dbOk, ridx, rvAt, sv, sr, ov, CHLIST, POS, psk, chi, curCh, chansOf, chiOf, setCh, setBandCh } from '../data/demo.js';
+import { ROWS, DB, setDB, ORIG, buildDB, dbOk, ridx, rvAt, svAt, sv, sr, ov, CHLIST, POS, psk, chi, curCh, chLabel, portOf, chansOf, chiOf, setCh, setBandCh } from '../data/demo.js';
 import { niceStep, niceUp, axisMetrics, plotUsedPh, makeScale } from '../charts/scale.js';
 
 /* 跨模块共享的可变运行时标记 */
@@ -85,74 +85,88 @@ function vpos() {
 }
 function regs(L) { var r = [], i, l; for (i = 0; i < L.length; i++) { l = r[r.length - 1]; if (l && l.ne === L[i].ne) l.end = i; else r.push({ ne: L[i].ne, start: i, end: i, label: L[i].ne }); } return r; }
 function sk() { return S.keys.slice().sort(function (a, b) { return a - b; }); }
+/* 双波段 LINK 辅助：位置 → 槽位 / 对应行 / 横坐标双标签（C 与 L 同时展示） */
+function slotFor(p, T) {
+  if (p.an) return p.id;
+  if (p.mask === 'P') return p.ne + '.PORT.' + p.dir;
+  if (p.mask === 'E') return p.slot;
+  return psk(p, T);
+}
+function srOf(slot, band) { var i = slot ? ridx(slot, band) : -1; return i < 0 ? null : ROWS[i]; }
+/* 横坐标双波段标签：顺序随展示顺序（默认 PORT→L→C，即 L 在前、C 在后），与 Δ 矩阵单元格行序保持一致 */
+function posT2(p) {
+  var OB = ordBands(), a = [], i, q, pC = null, pL = null, rest = [];
+  if (p.an) {
+    for (i = 0; i < OB.length; i++) a.push(chLabel(CHLIST[bandCi(OB[i])]));
+    return a;
+  }
+  if (p.mask === 'P' || p.mask === 'E') {
+    for (i = 0; i < OB.length; i++) { q = portOf(p.id, OB[i]); if (q) a.push(q + ' (' + OB[i] + ')'); }
+    return a.length ? a : (p.t2 ? p.t2.slice() : []);
+  }
+  var src = p.t2 ? p.t2 : [];
+  for (i = 0; i < src.length; i++) {
+    q = src[i];
+    if (q.indexOf('AMPLIFIER-') === 0 && /C$/.test(q)) pC = q;
+    else if (q.indexOf('AMPLIFIER-') === 0 && /L$/.test(q)) pL = q;
+    else rest.push(q);
+  }
+  for (i = 0; i < OB.length; i++) { if (OB[i] === 'C' && pC) a.push(pC); else if (OB[i] === 'L' && pL) a.push(pL); }
+  return rest.concat(a);
+}
+/* C 波段沿用源色（按 KEY 明度），L 波段用 L-Band 紫系深浅（与 OSNR 四线一致），同屏可一眼区分 C / L */
+function lnCol(kind, band, ki) {
+  if (band === 'C') return ramp(kind === 'target' ? 'tg' : 'sm', ki);
+  var a = h2h(osnrCol(kind, band)), q = ki / 8;
+  return hsl(a[0], a[1], clamp(a[2] + (q - .5) * 26, 16, 88));
+}
 function bLink(d) {
-  var M = nm(d.kind), L = vpos(), KS, i, j, q, si, k, ki, s, key, any = false, tr = 1;
-  var cch = curCh(), band = cch.b, bandOn = S.types.indexOf(band) >= 0;
+  var M = nm(d.kind), L = vpos(), KS, i, j, q, si, k, ki, s, T, ti, key, bd, ci, any = false, tr = 1, OTS = ordTypes(), BDS = ['C', 'L'];
+  var cch = curCh();
   M.pfx = '';
   if (!L.length) { M.empty = t('eNe'); return M; }
   if (!S.src.length) { M.empty = t('eSrc'); return M; }
   KS = d.kind === 'linkAll' ? sk() : [d.key];
   for (i = 0; i < L.length; i++) {
-    var p = L[i], t2 = p.t2 ? p.t2.slice() : [];
-    M.cats.push(p.t1); M.t2.push(t2);
+    var t2 = posT2(L[i]);
+    M.cats.push(L[i].t1); M.t2.push(t2);
     if (t2.length > tr) tr = t2.length;
   }
   M.two = true; M.tr = tr; M.zoom = true; M.ms = 4; M.regs = regs(L); M.mode = S.mode; M.ch = cch.f;
+  /* C / L 双波段常驻同屏：每个波段各读各表（C 读 C 表、L 读 L 表），不再随下拉切换断线 / 隐藏 */
   for (si = 0; si < SRC.length; si++) {
     s = SRC[si];
     if (S.src.indexOf(s.id) < 0) continue;
     for (j = 0; j < KS.length; j++) {
       k = KS[j]; ki = k + 3;
-      if (S.types.indexOf('PORT') >= 0) {
-        var lv = [], lm2 = [];
-        for (q = 0; q < L.length; q++) {
-          var pp2 = L[q];
-          key = psk(pp2, 'PORT');
-          var vv2 = key ? sv(s.id, key, ki) : null;
-          lv.push(vv2); lm2.push(key ? sr(key) : null);
-          if (vv2 !== null) any = true;
-        }
-        M.ser.push({ nm: s.sh + '·k' + k + '·Port', c: ramp(s.id, ki), dash: kd(s.kind), kind: s.kind, vals: lv, meta: lm2, sym: 1, mul: 1, lab: {}, ty: 'PORT', gap: true, thin: 1, z: s.kind === 'target' ? 4 : 3 });
-      }
-      /* 非当前波段放大器曲线：与当前波段同屏对比（C 模式画 L-Band，L 模式画 C-Band）；当前波段由下方 band 序列绘制（含端口/OCH），避免重复 */
-      var ob = band === 'C' ? 'L' : 'C';
-      if (S.types.indexOf(ob) >= 0) {
-        var cvv = [], cm2 = [];
-        for (q = 0; q < L.length; q++) {
-          var pp3 = L[q];
-          key = psk(pp3, ob);
-          var vv3 = key ? sv(s.id, key, ki) : null;
-          cvv.push(vv3); cm2.push(key ? sr(key) : null);
-          if (vv3 !== null) any = true;
-        }
-        M.ser.push({ nm: s.sh + '·k' + k + '·' + TYLB[ob], c: ramp(s.id, ki), dash: kd(s.kind), kind: s.kind, vals: cvv, meta: cm2, sym: 1, mul: 1, lab: {}, ty: ob, gap: true, thin: 1, z: s.kind === 'target' ? 4 : 3 });
-      }
-      if (bandOn) {
-        var bv = [], bm = [], bb2 = [];
-        for (q = 0; q < L.length; q++) {
-          var pp4 = L[q], slot4 = null;
-          if (pp4.an) slot4 = pp4.id;
-          else if (pp4.mask === 'P') slot4 = pp4.ne + '.PORT.' + pp4.dir;
-          else if (pp4.mask === 'E') slot4 = pp4.slot;
-          else slot4 = psk(pp4, band);
-          var vv4 = slot4 ? sv(s.id, slot4, ki) : null;
-          bv.push(vv4); bm.push(slot4 ? sr(slot4) : null);
-          bb2.push(((pp4.mask === 'P' || pp4.mask === 'E') && vv4 == null) ? 1 : 0);
-          if (vv4 !== null) any = true;
-        }
-        var q1 = 0;
-        while (q1 < L.length) {
-          if (bv[q1] == null || bb2[q1]) { q1++; continue; }
-          var st = q1;
-          while (q1 < L.length && bv[q1] != null && !bb2[q1]) q1++;
-          var en = q1 - 1, hasOpt = false, q2;
-          for (q2 = st; q2 <= en; q2++) {
-            var pp6 = L[q2];
-            if (!pp6.an && pp6.mask !== 'P' && pp6.mask !== 'E') { hasOpt = true; break; }
+      for (ti = 0; ti < OTS.length; ti++) {
+        T = OTS[ti];
+        if (S.types.indexOf(T) < 0) continue;
+        if (T === 'PORT') {
+          /* 光层 Port：C / L 两波段各一条（两表数值不同），仅 S2.OUT–S5.IN 的 6 个位置有值 */
+          for (var bi = 0; bi < BDS.length; bi++) {
+            bd = BDS[bi]; ci = bandCi(bd);
+            var lvP = [], lmP = [];
+            for (q = 0; q < L.length; q++) {
+              key = psk(L[q], 'PORT');
+              var vvP = key ? svAt(s.id, ci, key, ki) : null;
+              lvP.push(vvP); lmP.push(key ? srOf(key, bd) : null);
+              if (vvP !== null) any = true;
+            }
+            M.ser.push({ nm: s.sh + '·k' + k + '·Port·' + bd, c: lnCol(s.kind, bd, ki), dash: kd(s.kind), kind: s.kind, vals: lvP, meta: lmP, sym: 1, mul: 1, lab: {}, ty: 'PORT', gap: true, thin: 1, z: s.kind === 'target' ? 4 : 3 });
           }
-          if (!hasOpt) { for (q2 = st; q2 <= en; q2++)bb2[q2] = 1; }
+        } else {
+          /* C-Band / L-Band：整条链 14 点（OCH + 电层端口 + 放大器 / 光层 Port）各自成线 */
+          bd = T; ci = bandCi(bd);
+          var bv = [], bm = [];
+          for (q = 0; q < L.length; q++) {
+            var slot = slotFor(L[q], bd);
+            var vv = slot ? svAt(s.id, ci, slot, ki) : null;
+            bv.push(vv); bm.push(slot ? srOf(slot, bd) : null);
+            if (vv !== null) any = true;
+          }
+          M.ser.push({ nm: s.sh + '·k' + k + '·' + TYLB[bd], c: lnCol(s.kind, bd, ki), dash: kd(s.kind), kind: s.kind, vals: bv, meta: bm, sym: 1, mul: 1, lab: {}, ty: bd, gap: true, thin: 1, z: s.kind === 'target' ? 5 : 4 });
         }
-        M.ser.push({ nm: s.sh + '·k' + k + '·' + TYLB[band], c: ramp(s.id, ki), dash: kd(s.kind), kind: s.kind, vals: bv, meta: bm, brk: bb2, sym: 1, mul: 1, lab: {}, ty: band, gap: true, thin: 1, z: s.kind === 'target' ? 5 : 4 });
       }
     }
   }
@@ -246,7 +260,12 @@ function gaVal(kind, ne, band, key) {
   if (kind === 'as') return gaFit(ne, band, k, 'sm');
   return null;
 }
-function gaTxt(v) { if (v == null || !isFinite(v)) return ''; return String(Math.round(v * 1000) / 1000); }
+/* Gain-tilt 固定 2 位小数、Actual-tilt 固定 3 位小数（避免 -4 / -2.2 与 0.018 精度不齐） */
+function gaTxt(v, kind) {
+  if (v == null || !isFinite(v)) return '';
+  var s = (+v).toFixed(kind === 'g' ? 2 : 3);
+  return /^-0(\.0+)?$/.test(s) ? s.slice(1) : s;
+}
 function oLay() {
   var cats = [], rg = [], meta = [], tops = [], i, j, ne, bd, s0, f, first = true, ch0 = curCh();
   var vis = []; for (i = 0; i < NES.length; i++)if (S.ne.indexOf(NES[i]) >= 0) vis.push(NES[i]);
@@ -540,33 +559,32 @@ function draw(g, W, H, M, view, hi, bg, opt) {
     if (nearFold) continue;
     if (tkRaw[i].y - lastKY >= 12) { tk.push(tkRaw[i]); lastKY = tkRaw[i].y; }
   }
-  function epTag(px, py, side, ty2, alpha2, dy2) {
-    g.save();
-    g.font = '800 7.5px ' + MO2;
-    var txt = TYLB[ty2], wd2 = g.measureText(txt).width + 6, hh2 = 9;
-    var tx3 = side < 0 ? px - wd2 - 7 : px + 7;
-    if (tx3 < L + 2) tx3 = L + 2;
-    if (tx3 + wd2 > L + pw - 2) tx3 = L + pw - 2 - wd2;
-    var ty3 = py + dy2 - hh2 / 2;
-    if (ty3 < T + 2) ty3 = T + 2;
-    if (ty3 + hh2 > T + ph - 2) ty3 = T + ph - 2 - hh2;
-    g.globalAlpha = alpha2; g.fillStyle = tc(ty2);
-    rrect(g, tx3, ty3, wd2, hh2, 3); g.fill();
-    g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(txt, tx3 + wd2 / 2, ty3 + hh2 / 2 + 0.5);
-    g.restore();
-  }
-  /* GA 折线端点特殊标签（与 LINK 内部 C-Band / L-Band 端点标签同样式） */
+  /* 折线端点标签（LINK 波段/来源 · OSNR 四线 · GA T/S）：与本图已放置标签做矩形碰撞避让，重叠时按上下步进错开（解决右端同值标签完全重叠） */
+  var tagRects = [];
   function gaTag(px, py, side, txt, col, alpha2, dy2) {
     g.save();
     g.font = '800 7.5px ' + MO2;
-    var wd2 = g.measureText(txt).width + 6, hh2 = 9;
+    var wd2 = g.measureText(txt).width + 6, hh2 = 9, dOff = [0, -11, 11, -22, 22, -33, 33], oi, od, tr2, rb2, hit2, ty3, rc;
     var tx3 = side < 0 ? px - wd2 - 7 : px + 7;
     if (tx3 < L + 2) tx3 = L + 2;
     if (tx3 + wd2 > L + pw - 2) tx3 = L + pw - 2 - wd2;
-    var ty3 = py + dy2 - hh2 / 2;
-    if (ty3 < T + 2) ty3 = T + 2;
-    if (ty3 + hh2 > T + ph - 2) ty3 = T + ph - 2 - hh2;
+    var by3 = py + dy2 - hh2 / 2;
+    if (by3 < T + 2) by3 = T + 2;
+    if (by3 + hh2 > T + ph - 2) by3 = T + ph - 2 - hh2;
+    ty3 = by3;
+    for (oi = 0; oi < dOff.length; oi++) {
+      ty3 = by3 + dOff[oi];
+      if (ty3 < T + 2) ty3 = T + 2;
+      if (ty3 + hh2 > T + ph - 2) ty3 = T + ph - 2 - hh2;
+      rc = [tx3 - 1, ty3 - 1, tx3 + wd2 + 1, ty3 + hh2 + 1];
+      hit2 = false;
+      for (tr2 = 0; tr2 < tagRects.length; tr2++) {
+        rb2 = tagRects[tr2];
+        if (rc[0] < rb2[2] && rc[2] > rb2[0] && rc[1] < rb2[3] && rc[3] > rb2[1]) { hit2 = true; break; }
+      }
+      if (!hit2) break;
+    }
+    tagRects.push([tx3 - 1, ty3 - 1, tx3 + wd2 + 1, ty3 + hh2 + 1]);
     g.globalAlpha = alpha2; g.fillStyle = col;
     rrect(g, tx3, ty3, wd2, hh2, 3); g.fill();
     g.fillStyle = S.theme === 'dark' ? '#06121c' : '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -820,7 +838,9 @@ function draw(g, W, H, M, view, hi, bg, opt) {
             else if (isCur && !repCur) { rep = s4; repCur = true; }
           }
           if (!rep) continue;
-          epTag(X(idx4), Y(rep.vals[idx4]), ei === 0 ? -1 : 1, G.ty, al3, G.kind === 'target' ? -8 : 8);
+          var dyE = G.kind === 'target' ? -8 : 8;
+          if (G.ty === 'L') dyE += G.kind === 'target' ? -13 : 13;
+          gaTag(X(idx4), Y(rep.vals[idx4]), ei === 0 ? -1 : 1, TYLB[G.ty] + '·' + (G.kind === 'target' ? 'T' : 'S'), rep.c, al3, dyE);
         }
       }
       /* 标记系列（OSNR 四线）：折线首尾标注系列名，区分 Target C / Sim C / Target L / Sim L */
@@ -1089,25 +1109,42 @@ function buildDeltaTable() {
     if (cw && cw.parentNode) { host = document.createElement('div'); host.className = 'dtw'; host.id = 'dtable'; cw.parentNode.appendChild(host); }
     else return;
   }
-  var L = vpos(), p = P(), cch = curCh(), band = cch.b;
+  var L = vpos(), p = P();
   if (!L.length || S.src.indexOf('tg') < 0 || S.src.indexOf('sm') < 0) { host.innerHTML = ''; return; }
   /* 固定内部行槽位：按展示顺序（默认 PORT → L → C，可切换）取当前可见类型，保证各列同类型数据水平对齐 */
-  var slots = [], i, j, k, q2, OTS = ordTypes();
+  var slots = [], i, j, k, q2, OTS = ordTypes(), BDS = ['C', 'L'];
+  var ciC = bandCi('C'), ciL = bandCi('L');
   for (j = 0; j < OTS.length; j++) if (S.types.indexOf(OTS[j]) >= 0) slots.push(OTS[j]);
   if (!slots.length) slots = OTS.slice();
   var mid = Math.floor(slots.length / 2);
   function ph() { return '<span class="cl ph">&nbsp;</span>'; }
   function lineHTML(ln) {
     if (!ln) return ph();
-    var aa = Math.abs(ln.d), bi = eb(aa), ec = p.err[bi];
-    if (ln.t === 'OCH') return '<span class="cl solo" style="color:' + p.mt + ';background:' + rgba(ec, 0.10) + '">' + sgn(ln.d) + '</span>';
-    var tcol = tc(ln.t);
-    var letter = ln.elec ? ln.t : (ln.t === 'PORT' ? 'P' : ln.t);
+    if (ln.t === 'OCH') {
+      /* OCH 行与 C/L 行同构：明确带波段字母，避免首末列出现无归属的裸数值 */
+      var eOC = p.err[eb(Math.abs(ln.d))];
+      return '<span class="cl" style="color:' + tc(ln.bd) + ';background:' + rgba(eOC, 0.10) + '"><b>' + ln.bd + '</b> ' + sgn(ln.d) + '</span>';
+    }
+    if (ln.t === 'PORT' && ln.pair) {
+      /* 光层 Port：同一槽位并排给出 L / C 两波段 Δ（顺序随展示顺序，默认 L 在前、C 在后），每个子值带波段字母，悬停查看完整说明 */
+      var mx = 0, ps = '', tip = '', pn = 0, pi, pl;
+      for (pi = 0; pi < ln.pair.length; pi++) { pl = ln.pair[pi]; if (Math.abs(pl.d) > mx) mx = Math.abs(pl.d); }
+      var eP = p.err[eb(mx)];
+      for (pi = 0; pi < ln.pair.length; pi++) {
+        pl = ln.pair[pi];
+        if (pn) { ps += '/'; tip += ' · '; }
+        ps += '<span class="ppb" style="color:' + tc(pl.b) + '"><b>' + pl.b + '</b> ' + sgn(pl.d) + '</span>';
+        tip += pl.b + ': ' + sgn(pl.d); pn++;
+      }
+      return '<span class="cl pp" title="' + esc(tip) + '" style="color:' + tc('PORT') + ';background:' + rgba(eP, 0.10) + '"><b>P</b> <span>' + ps + '</span></span>';
+    }
+    var ec = p.err[eb(Math.abs(ln.d))], tcol = tc(ln.t);
+    var letter = ln.t === 'PORT' ? 'P' : ln.t;
     return '<span class="cl" style="color:' + tcol + ';background:' + rgba(ec, 0.10) + '"><b>' + letter + '</b> ' + sgn(ln.d) + '</span>';
   }
-  var h = '<div class="dcap">' + esc(tf('dtCap', chShort(cch.f) + ' ' + cch.b)) + '</div><table class="dlt"><thead><tr><th class="rh">' + esc(t('thV')) + '</th>';
+  var h = '<div class="dcap">' + esc(tf('dtCap', chShort(CHLIST[ciC].f), chShort(CHLIST[ciL].f))) + '</div><table class="dlt"><thead><tr><th class="rh">' + esc(t('thV')) + '</th>';
   for (i = 0; i < L.length; i++) {
-    var pos0 = L[i], t20 = pos0.t2 || [];
+    var pos0 = L[i], t20 = posT2(pos0);
     h += '<th>' + esc(pos0.t1);
     var show0 = t20.length > 4 ? t20.slice(0, 3).concat(['…+' + (t20.length - 3)]) : t20;
     for (q2 = 0; q2 < show0.length; q2++)h += '<span class="h2">' + esc(ab(show0[q2])) + '</span>';
@@ -1115,24 +1152,41 @@ function buildDeltaTable() {
   }
   h += '</tr></thead><tbody>';
   for (k = 0; k < KEYS.length; k++) {
+    var ki = KEYS[k] + 3;
     h += '<tr><td class="rh">' + (KEYS[k] > 0 ? '+' + KEYS[k] : KEYS[k]) + '</td>';
     for (i = 0; i < L.length; i++) {
-      var pos = L[i], cell = {};
+      var pos = L[i], cell = {}, bi2, bd2, ci2;
       if (pos.an) {
-        var tv = sv('tg', pos.id, KEYS[k] + 3), xv = sv('sm', pos.id, KEYS[k] + 3);
-        /* OCH 列属于当前 CH 的波段（如 186.15 L → L 行），与光层 C/L 行同行对齐 */
-        if (tv != null && xv != null) cell[band] = { t: 'OCH', d: xv - tv, elec: 0 };
+        /* OCH：C / L 两波段各取本波段信道与本波段表（各占一个 solo 槽位，颜色区分波段） */
+        for (bi2 = 0; bi2 < 2; bi2++) {
+          bd2 = BDS[bi2]; ci2 = bd2 === 'C' ? ciC : ciL;
+          var tv0 = svAt('tg', ci2, pos.id, ki), xv0 = svAt('sm', ci2, pos.id, ki);
+          if (tv0 != null && xv0 != null) cell[bd2] = { t: 'OCH', d: xv0 - tv0, bd: bd2 };
+        }
       } else {
         for (j = 0; j < OTS.length; j++) {
           var T = OTS[j]; if (S.types.indexOf(T) < 0) continue;
-          var slot = null;
-          /* 电层列同时参与 C-Band 与 L-Band 两行，与光层 C/L 模式同行匹配 */
-          if (pos.mask === 'P') { if (T === 'C' || T === 'L') slot = pos.ne + '.PORT.' + pos.dir; else continue; }
-          else if (pos.mask === 'E') { if (T === 'C' || T === 'L') slot = pos.slot; else continue; }
-          else slot = psk(pos, T);
-          if (!slot) continue;
-          var t2 = sv('tg', slot, KEYS[k] + 3), x2 = sv('sm', slot, KEYS[k] + 3);
-          if (t2 != null && x2 != null) cell[T] = { t: T, d: x2 - t2, elec: (pos.mask === 'P' || pos.mask === 'E') ? 1 : 0 };
+          if (T === 'PORT') {
+            /* 光层 Port 行：C / L 两波段各自取数后合并为一个 P 双值槽位 */
+            var pslot = psk(pos, 'PORT'); if (!pslot) continue;
+            var pair = [], bi3, bd3, ci3, OB3 = ordBands();
+            for (bi3 = 0; bi3 < OB3.length; bi3++) {
+              bd3 = OB3[bi3]; ci3 = bd3 === 'C' ? ciC : ciL;
+              var tvP = svAt('tg', ci3, pslot, ki), xvP = svAt('sm', ci3, pslot, ki);
+              if (tvP != null && xvP != null) pair.push({ b: bd3, d: xvP - tvP });
+            }
+            if (pair.length) cell.PORT = { t: 'PORT', pair: pair };
+          } else {
+            /* C / L 行：电层位置按各自波段取端口行与对应信道（C：2SIG/2A/M1D1 + C 表；L：1SIG/1A/M33D33 + L 表） */
+            var slot = null, elec = 0;
+            if (pos.mask === 'P') { slot = pos.ne + '.PORT.' + pos.dir; elec = 1; }
+            else if (pos.mask === 'E') { slot = pos.slot; elec = 1; }
+            else slot = psk(pos, T);
+            if (!slot) continue;
+            var ci4 = T === 'C' ? ciC : ciL;
+            var t2 = svAt('tg', ci4, slot, ki), x2 = svAt('sm', ci4, slot, ki);
+            if (t2 != null && x2 != null) cell[T] = { t: T, d: x2 - t2, elec: elec };
+          }
         }
       }
       var out = [], has = false;
@@ -1170,7 +1224,7 @@ function gaTblHTML() {
       h += '<td class="gsub ' + sub[0] + '" title="' + (sub[0] === 't' ? 'Target' : 'Sim') + '">' + sub[0].toUpperCase() + '</td>';
       for (j = 0; j < GA_NES.length; j++) for (b = 0; b < ord.length; b++) {
         ne = GA_NES[j]; band = ord[b]; v = gaVal(sub[1], ne, band, GK);
-        h += '<td class="gac"><input class="gav' + (gaHasEd(sub[1], ne, band) ? ' mod' : '') + '" data-k="' + sub[1] + '|' + ne + '|' + band + '" data-p="' + sub[0] + '" value="' + esc(gaTxt(v)) + '" placeholder="—"></td>';
+        h += '<td class="gac"><input class="gav' + (gaHasEd(sub[1], ne, band) ? ' mod' : '') + '" data-k="' + sub[1] + '|' + ne + '|' + band + '" data-p="' + sub[0] + '" value="' + esc(gaTxt(v, sub[1])) + '" placeholder="—"></td>';
       }
       h += '</tr>';
     }
@@ -1193,9 +1247,9 @@ function gaTableWire(host) {
     if (tx === '') { delete S.gaEd[kind][k]; toast(t('tGaResetOne')); }
     else {
       var nv = parseFloat(tx);
-      if (!isFinite(nv)) { inp.value = gaTxt(gaVal(kind, ne, band)); return; }
+      if (!isFinite(nv)) { inp.value = gaTxt(gaVal(kind, ne, band), kind); return; }
       S.gaEd[kind][k] = nv;
-      toast(tf('tGaEd', t(kind === 'g' ? 'gaG' : kind === 'at' ? 'gaAT' : 'gaAS'), ne + '·' + band, gaTxt(nv)));
+      toast(tf('tGaEd', t(kind === 'g' ? 'gaG' : kind === 'at' ? 'gaAT' : 'gaAS'), ne + '·' + band, gaTxt(nv, kind)));
     }
     reOcm();
   });
@@ -1799,7 +1853,7 @@ function recs(id) {
   var o = [], i, j, f, d = DB[id], ci = chi();
   if (!d) return o;
   var dr0 = (d.rows && d.rows[ci]) || [], oc0 = (d.ocm && d.ocm[ci]) || {};
-  for (i = 0; i < ROWS.length; i++)o.push({ key: 'r' + i, ne: ROWS[i].ne, mo: ROWS[i].mo, nm: ROWS[i].nm, mt: ROWS[i].mt, band: ROWS[i].band, slot: ROWS[i].slot, v: dr0[i] ? dr0[i] : [null, null, null, null, null, null, null, null, null] });
+  for (i = 0; i < ROWS.length; i++)o.push({ key: 'r' + i, ne: ROWS[i].ne, mo: ROWS[i].mo, nm: ROWS[i].nm, mt: ROWS[i].mt, band: ROWS[i].band || ROWS[i].mb || null, slot: ROWS[i].slot, v: dr0[i] ? dr0[i] : [null, null, null, null, null, null, null, null, null] });
   for (i = 0; i < MID.length; i++)for (j = 0; j < FREQ.length; j++) { f = FREQ[j]; o.push({ key: 'o' + MID[i] + f, ne: MID[i], mo: 'OCM', nm: 'OCM-' + (f * 1000), mt: 'OPTICAL-POWER', band: bandOf(f), slot: null, v: (oc0[MID[i]] && oc0[MID[i]][f]) || [null, null, null, null, null, null, null, null, null] }); }
   return o;
 }

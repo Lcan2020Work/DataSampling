@@ -742,20 +742,27 @@ async function verifyDemo(data) {
       if (mod.curBand() !== bd.band || mod.curCh().f !== f || mod.chi() !== ci) throw new Error('校验失败：切换 ' + bd.band + ' / ' + f + ' 后状态错误');
       const expLabel = 'OCH ' + (f / 1e6).toFixed(2) + ' ' + bd.band;
       if (mod.chLabel() !== expLabel) throw new Error('校验失败：chLabel 应为 ' + expLabel + '，实际 ' + mod.chLabel());
-      const pe = portExp[bd.band];
+      const pe = portExp[bd.band], ob = bd.band === 'C' ? 'L' : 'C', poe = portExp[ob];
       for (const pid in pe) {
         if (!Object.prototype.hasOwnProperty.call(pe, pid)) continue;
-        const pos = mod.POS.filter(function (p) { return p.id === pid; })[0];
-        if (!pos || !pos.t2 || pos.t2[0] !== pe[pid]) throw new Error('校验失败：' + bd.band + ' Band 端口 ' + pid + ' 应为 ' + pe[pid] + '，实际 ' + (pos && pos.t2 ? pos.t2.join('/') : '无'));
+        if (mod.portOf(pid, bd.band) !== pe[pid]) throw new Error('校验失败：portOf(' + pid + ', ' + bd.band + ') 应为 ' + pe[pid] + '，实际 ' + mod.portOf(pid, bd.band));
+        if (mod.portOf(pid, ob) !== poe[pid]) throw new Error('校验失败：portOf(' + pid + ', ' + ob + ') 应为 ' + poe[pid] + '，实际 ' + mod.portOf(pid, ob));
       }
-      if (mod.POS[0].t2[0] !== expLabel || mod.POS[mod.POS.length - 1].t2[0] !== expLabel) throw new Error('校验失败：OCH 位置标签未同步为 ' + expLabel);
+      if (mod.chLabel(mod.CHLIST[ci]) !== expLabel) throw new Error('校验失败：CHLIST 信道标签应为 ' + expLabel);
       const s1rid = mod.ridx('S1.SIG.IN', bd.band);
       if (s1rid < 0 || mod.ROWS[s1rid].mb !== bd.band) throw new Error('校验失败：' + bd.band + ' Band ridx(S1.SIG.IN) 未命中波段独有行');
       const bdS1 = bd.rows.filter(function (r) { return r.slot === 'S1.SIG.IN'; })[0];
       if (!bdS1) throw new Error('校验失败：' + bd.band + ' Band 缺少 S1.SIG.IN 行');
+      /* 公共 OCH 行取自合并后的 data.rows（tVals 按全局信道索引 ci），svAt 按波段取行读 DB.rows[ci] */
+      const bdOch = data.rows.filter(function (r) { return r.slot === 'S1.OCH'; })[0];
+      if (!bdOch) throw new Error('校验失败：缺少 S1.OCH 行');
       for (let k = 0; k < 9; k++) {
         if (!checkVal(mod.sv('tg', 'S1.SIG.IN', k), numOrNull(bdS1.tVals[lc][k]))) throw new Error('校验失败：sv ' + bd.band + ' S1.SIG.IN target[' + k + '] 与原始表不一致');
         if (!checkVal(mod.sv('sm', 'S1.SIG.IN', k), numOrNull(bdS1.sVals[lc][k]))) throw new Error('校验失败：sv ' + bd.band + ' S1.SIG.IN sim[' + k + '] 与原始表不一致');
+        if (!checkVal(mod.svAt('tg', ci, 'S1.SIG.IN', k), numOrNull(bdS1.tVals[lc][k]))) throw new Error('校验失败：svAt ' + bd.band + ' S1.SIG.IN target[' + k + '] 与原始表不一致');
+        if (!checkVal(mod.svAt('sm', ci, 'S1.SIG.IN', k), numOrNull(bdS1.sVals[lc][k]))) throw new Error('校验失败：svAt ' + bd.band + ' S1.SIG.IN sim[' + k + '] 与原始表不一致');
+        if (!checkVal(mod.svAt('tg', ci, 'S1.OCH', k), numOrNull(bdOch.tVals[ci][k]))) throw new Error('校验失败：svAt ' + bd.band + ' S1.OCH target[' + k + '] 与原始表不一致');
+        if (!checkVal(mod.svAt('sm', ci, 'S1.OCH', k), numOrNull(bdOch.sVals[ci][k]))) throw new Error('校验失败：svAt ' + bd.band + ' S1.OCH sim[' + k + '] 与原始表不一致');
       }
       const orid = mod.ridx('OSNR');
       const bdOsnr = bd.rows.filter(function (r) { return r.mt === 'OSNR'; })[0];

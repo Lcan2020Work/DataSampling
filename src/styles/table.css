@@ -325,6 +325,15 @@ table.dt {
   content: ''
 }
 
+/* LINK Δ 矩阵：光层 Port 槽位并排展示 L / C 双波段 Δ（P L −0.09/C +0.02），各子值带波段字母，数值列随内容放宽 */
+#dtable .dlt .cl.pp {
+  grid-template-columns: 10px auto
+}
+
+#dtable .dlt .cl.pp .ppb b {
+  font-size: 8px
+}
+
 #otable .dlt th {
   height: var(--otrh, 14px);
   padding: 0 5px;
