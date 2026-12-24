@@ -188,11 +188,9 @@ function normVal(v) {
   return isFinite(n) ? fmtNum(n) : null;
 }
 
-/* OCH 模板名中的 {slot} 与既有演示数据保持一致：S1→2，S6→1 */
-function resolveName(ne, nm) {
-  if (nm.indexOf('{slot}') < 0) return nm;
-  return nm.replace(/\{slot\}/g, ne === 'S1' ? '2' : '1');
-}
+/* OCH 名称原样保留（真实端口名，如 S1 L=OCH-1-2-L1 / C=OCH-1-3-L1）：槽位 / 端口命名随表格变化；
+ * 跨波段与多表对齐时所有行均按 NE + MO + name + leaf 全字段精确匹配，见 alignKey */
+function resolveName(ne, nm) { return nm; }
 
 function parseOcmFreq(nm) {
   const m = /^OCM-(\d+)$/i.exec(nm);
@@ -273,7 +271,13 @@ function parseTable(sheet, blocksOverride) {
   return { blocks: blocks, channels: blocks.map(function (b) { return b.f; }), nonOcm: nonOcm, ocm: ocm, dataRows: dataRows, ocmRows: ocmRows };
 }
 
-function rowKey(r) { return [r.ne, r.mo, r.nm, r.mt].join('\u0001'); }
+/* 行对齐键：所有行按 NE + MO + name + leaf 精确匹配；
+ * OCH 名称随真实端口命名（C / L 两波段可能不同，如 S1 L=OCH-1-2-L1 / C=OCH-1-3-L1），不忽略名称：
+ * 名称不同则视为各自波段的独立行（combineBandData 分别拆分并标 mb=C/L） */
+function alignKey(ne, mo, nm, mt) {
+  return [ne, mo, nm, mt].join('\u0001');
+}
+function rowKey(r) { return alignKey(r.ne, r.mo, r.nm, r.mt); }
 
 /*
  * 合并 target / sim 非 OCM 行：
@@ -426,6 +430,45 @@ function renderDataBlock(data) {
     L.push('  }' + (ci < data.o8.length - 1 ? ',' : ''));
   }
   L.push('];');
+  var osnrD = data.osnr;
+  L.push('const OSCH = ' + jsArr(osnrD ? osnrD.channels : []) + ';');
+  L.push('const OST = [');
+  if (osnrD) {
+    for (let ci = 0; ci < osnrD.ot.length; ci++) {
+      L.push('  {');
+      const okeys = Object.keys(osnrD.ot[ci]);
+      for (let k = 0; k < okeys.length; k++) {
+        L.push('    ' + okeys[k] + ': "' + osnrD.ot[ci][okeys[k]] + '"' + (k < okeys.length - 1 ? ',' : ''));
+      }
+      L.push('  }' + (ci < osnrD.ot.length - 1 ? ',' : ''));
+    }
+  }
+  L.push('];');
+  L.push('const OSS = [');
+  if (osnrD) {
+    for (let ci = 0; ci < osnrD.os8.length; ci++) {
+      L.push('  {');
+      const ckeys = Object.keys(osnrD.os8[ci]);
+      for (let k = 0; k < ckeys.length; k++) {
+        L.push('    ' + ckeys[k] + ': "' + osnrD.os8[ci][ckeys[k]] + '"' + (k < ckeys.length - 1 ? ',' : ''));
+      }
+      L.push('  }' + (ci < osnrD.os8.length - 1 ? ',' : ''));
+    }
+  }
+  L.push('];');
+  /* OSNR 各波段 / 网元真实端口元信息（MO / 端口名 / metric），来自 OSNR 源表行 */
+  var omD = osnrD && osnrD.meta ? osnrD.meta : {};
+  L.push('const OSNM = (function () {');
+  L.push('  var o = {};');
+  for (const bd of ['C', 'L']) {
+    L.push('  o.' + bd + ' = {};');
+    for (let ni = 0; ni < NES.length; ni++) {
+      const ne = NES[ni], m = omD[bd] && omD[bd][ne];
+      if (m) L.push('  o.' + bd + '[' + jsSingle(ne) + '] = { mo: ' + jsSingle(m.mo || '') + ', nm: ' + jsSingle(m.nm || '') + ', mt: ' + jsSingle(m.mt || '') + ' };');
+    }
+  }
+  L.push('  return o;');
+  L.push('})();');
   L.push('const DBV = ' + jsSingle(data.dbv) + ';');
   return L.join('\n');
 }
@@ -495,14 +538,157 @@ function buildBandData(band, sourceRel, x) {
   };
 }
 
-function rowKeyOf(r) { return [r.ne, r.mo, r.nm, r.mt].join('\u0001'); }
+/* OSNR 全量 Channel λ × 网元（S1–S6）表格解析：表头同 C/L 表（频率 + -3..5），首列网元 S1–S6；缺失值 null，供图表断线
+ * 同时采集非 OCM 行的真实端口元信息（MO / 端口名 / metric，每网元取首行，冲突时提示并保留首行） */
+function parseOsnrSheet(sheet, blocksOverride) {
+  const blocks = blocksOverride && blocksOverride.length ? blocksOverride : findBlocks(sheet);
+  if (!blocks || !blocks.length) throw new Error('无法识别 OSNR 工作表 ' + sheet.name + ' 顶部的 Channel 频率块（第 1 行频率 + 下一行 -3..5）');
+  const nCh = blocks.length;
+  const byNe = new Map(), metaByNe = new Map();
+  let dataRows = 0;
+  for (let r = 0; r < sheet.rows.length; r++) {
+    const row = sheet.rows[r];
+    if (!row) continue;
+    const ne = cell(row[0]), mo = cell(row[1]), nm = cell(row[2]), mt = cell(row[3]);
+    if (NES.indexOf(ne) < 0) continue;
+    if (mo === 'MO / object') continue;
+    dataRows++;
+    if (mo !== 'OCM') {
+      const meta = { mo: mo, nm: resolveName(ne, nm), mt: mt };
+      const prev = metaByNe.get(ne);
+      if (!prev) metaByNe.set(ne, meta);
+      else if (prev.mo !== meta.mo || prev.nm !== meta.nm || prev.mt !== meta.mt) {
+        console.log('  [提示] OSNR ' + sheet.name + ' ' + ne + ' 多行元信息不一致（保留 ' + prev.mo + ' ' + prev.nm + ' ' + prev.mt + '，忽略 ' + meta.mo + ' ' + meta.nm + ' ' + meta.mt + '）');
+      }
+    }
+    let chVals = byNe.get(ne);
+    if (!chVals) {
+      chVals = [];
+      for (let ci = 0; ci < nCh; ci++) chVals.push([null, null, null, null, null, null, null, null, null]);
+      byNe.set(ne, chVals);
+    }
+    for (let ci = 0; ci < nCh; ci++) {
+      for (let k = 0; k < 9; k++) {
+        const v = normVal(row[blocks[ci].col + k]);
+        if (v == null) continue;
+        if (chVals[ci][k] == null) chVals[ci][k] = v;
+        else if (chVals[ci][k] !== v) console.log('  [提示] OSNR ' + sheet.name + ' ' + ne + ' CH ' + blocks[ci].f + ' KEY ' + (k - 3) + ' 多行取值冲突（保留 ' + chVals[ci][k] + '，忽略 ' + v + '）');
+      }
+    }
+  }
+  if (!dataRows) throw new Error('OSNR 工作表 ' + sheet.name + ' 没有可用数据行（首列应为 S1–S6）');
+  return { blocks: blocks, channels: blocks.map(function (b) { return b.f; }), byNe: byNe, metaByNe: metaByNe, dataRows: dataRows };
+}
+
+function buildOsnrData(sourceRel, x) {
+  const t = parseOsnrSheet(x.targetSheet);
+  const sBlocks = findBlocks(x.simSheet);
+  if (sBlocks && sBlocks.map(function (b) { return b.f; }).join(',') !== t.channels.join(',')) {
+    throw new Error('OSNR target 与 sim 表头频率不一致：' + t.channels.join(',') + ' vs ' + sBlocks.map(function (b) { return b.f; }).join(','));
+  }
+  const s = parseOsnrSheet(x.simSheet, sBlocks || t.blocks);
+  const nCh = t.channels.length;
+  const order = t.channels.map(function (f, ci) { return { f: f, ci: ci }; }).sort(function (a, b) { return a.f - b.f; });
+  const channels = order.map(function (o) { return o.f; });
+  const ot = [], os8 = [], tVals = [], sVals = [];
+  let tValid = 0, sValid = 0, tNonS6 = 0;
+  for (let q = 0; q < nCh; q++) {
+    const srcCi = order[q].ci;
+    const tRow = {}, sRow = {}, tv = [], sv = [];
+    for (let ni = 0; ni < NES.length; ni++) {
+      const ne = NES[ni];
+      const tRaw = t.byNe.has(ne) ? t.byNe.get(ne)[srcCi] : null;
+      const sRaw = s.byNe.has(ne) ? s.byNe.get(ne)[srcCi] : null;
+      const tn = tRaw ? tRaw.map(numOrNull) : [null, null, null, null, null, null, null, null, null];
+      const sn = sRaw ? sRaw.map(numOrNull) : [null, null, null, null, null, null, null, null, null];
+      tRow[ne] = vecStr(tRaw); sRow[ne] = vecStr(sRaw);
+      tv.push(tn); sv.push(sn);
+      for (let k = 0; k < 9; k++) {
+        if (tn[k] != null) { tValid++; if (ne !== 'S6') tNonS6++; }
+        if (sn[k] != null) sValid++;
+      }
+    }
+    ot.push(tRow); os8.push(sRow); tVals.push(tv); sVals.push(sv);
+  }
+  const meta = {};
+  for (let ni = 0; ni < NES.length; ni++) {
+    const ne = NES[ni], tm = t.metaByNe.get(ne), sm = s.metaByNe.get(ne), pick = tm || sm;
+    if (tm && sm && (tm.mo !== sm.mo || tm.nm !== sm.nm || tm.mt !== sm.mt)) {
+      console.log('  [提示] OSNR ' + ne + ' target / sim 元信息不一致（采用 target：' + tm.mo + ' ' + tm.nm + ' ' + tm.mt + '，忽略 sim：' + sm.mo + ' ' + sm.nm + ' ' + sm.mt + '）');
+    }
+    if (pick && pick.nm) meta[ne] = { mo: pick.mo || '', nm: pick.nm || '', mt: pick.mt || '' };
+  }
+  return {
+    sourceRel: sourceRel, channels: channels, nCh: nCh, ot: ot, os8: os8,
+    tVals: tVals, sVals: sVals, meta: meta,
+    targetTotal: t.dataRows, simTotal: s.dataRows, tValid: tValid, sValid: sValid, tNonS6: tNonS6
+  };
+}
+
+/* 读取并解析一份 OSNR 表格（仅返回数据与来源信息，不打印日志，供多来源选择后再报告） */
+function readOsnrFile(file) {
+  const wb = readXlsx(file.path);
+  const targetSheet = pickSheet(wb.sheets, 'target');
+  const simSheet = pickSheet(wb.sheets, 'sim');
+  if (!targetSheet || !simSheet) throw new Error('OSNR 表格 ' + file.name + ' 中未找到 target / sim 数据表');
+  const sourceRel = path.relative(ROOT, file.path).replace(/\\/g, '/');
+  const data = buildOsnrData(sourceRel, { targetSheet: targetSheet, simSheet: simSheet });
+  data.fileName = file.name;
+  data.mtime = file.mtime;
+  data.sheetInfo = wb.sheets.map(function (s) { return s.name + '(' + s.rows.length + ')'; }).join(' | ');
+  return data;
+}
+
+/* 合并 C / L 波段的 OSNR 数据（可按波段过滤单个来源）：信道按频率升序重排，供 OSNR λ 图使用；
+ * 同时按波段收集各网元真实端口元信息 meta:{C:{S1..S6}, L:{S1..S6}} */
+function mergeOsnrParts(parts) {
+  const usedRels = [], items = [], metaByBand = {};
+  let targetTotal = 0, simTotal = 0, tValid = 0, sValid = 0, tNonS6 = 0;
+  for (let pi = 0; pi < parts.length; pi++) {
+    const p = parts[pi], d = p.data;
+    if (usedRels.indexOf(d.sourceRel) < 0) {
+      usedRels.push(d.sourceRel);
+      targetTotal += d.targetTotal;
+      simTotal += d.simTotal;
+    }
+    if (p.band && d.meta) metaByBand[p.band] = d.meta;
+    for (let ci = 0; ci < d.channels.length; ci++) {
+      if (p.band && bandOfFreq(d.channels[ci]) !== p.band) continue;
+      items.push({ f: d.channels[ci], ci: ci, d: d });
+    }
+  }
+  items.sort(function (a, b) { return a.f - b.f; });
+  for (let i = 1; i < items.length; i++) {
+    if (items[i].f === items[i - 1].f) throw new Error('OSNR 信道频率重复：' + items[i].f);
+  }
+  const channels = [], ot = [], os8 = [], tVals = [], sVals = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i], d = it.d, ci = it.ci;
+    channels.push(it.f);
+    ot.push(d.ot[ci]); os8.push(d.os8[ci]);
+    tVals.push(d.tVals[ci]); sVals.push(d.sVals[ci]);
+    for (let ni = 0; ni < NES.length; ni++) {
+      for (let k = 0; k < 9; k++) {
+        if (d.tVals[ci][ni][k] != null) { tValid++; if (ni !== NES.length - 1) tNonS6++; }
+        if (d.sVals[ci][ni][k] != null) sValid++;
+      }
+    }
+  }
+  return {
+    sourceRel: usedRels.join(' + '), channels: channels, nCh: channels.length, ot: ot, os8: os8,
+    tVals: tVals, sVals: sVals, meta: metaByBand,
+    targetTotal: targetTotal, simTotal: simTotal, tValid: tValid, sValid: sValid, tNonS6: tNonS6
+  };
+}
+
+function rowKeyOf(r) { return alignKey(r.ne, r.mo, r.nm, r.mt); }
 
 /*
  * 汇总 C / L 两个波段的数据并打波段标记：
  *  - 信道：按波段顺序（C → L）扁平拼接，CHLIST 各项自带 b，BANDS 记录各波段信道
- *  - ROWS：公共行（两波段同行名）合并为一行（mb=''）；波段独有行（如 S1/S2/S5 端口）分别保留并标 mb='C'/'L'
+ *  - ROWS：公共行（两波段全字段一致，含真实名称）合并为一行（mb=''）；波段独有行（如 S1/S2/S5 端口、真实名称不同的 OCH 行）分别保留并标 mb='C'/'L'
  */
-function combineBandData(bandDatas, stamp) {
+function combineBandData(bandDatas, stamp, osnr) {
   if (bandDatas.length > 2) throw new Error('当前脚本仅支持 C / L 两个波段文件');
   const channels = [], offsets = [], bands = [];
   for (let bi = 0; bi < bandDatas.length; bi++) {
@@ -610,7 +796,8 @@ function combineBandData(bandDatas, stamp) {
     nCh: totalCh,
     rows: out,
     ot: ot,
-    o8: o8
+    o8: o8,
+    osnr: osnr || null
   };
 }
 
@@ -622,6 +809,13 @@ function renderDemoFile(oldText, data) {
     header += ' *   ' + b.band + ' Band：' + b.sourceRel + '\n' +
       ' *     Channel（' + b.nCh + ' 个）：' + chTxt + '\n' +
       ' *     target: ' + b.targetTotal + ' 行（' + b.targetNonOcm + ' 非 OCM + ' + b.targetOcm + ' OCM）· sim: ' + b.simTotal + ' 行（' + b.simNonOcm + ' 非 OCM + ' + b.simOcm + ' OCM）\n';
+  }
+  if (data.osnr) {
+    const o = data.osnr;
+    const oChTxt = o.channels.map(function (f) { return f + ' (' + (f / 1e6).toFixed(2) + ' THz)'; }).join(' / ');
+    header += ' *   OSNR 全量 Channel λ × 网元（S1–S6）：' + o.sourceRel + '\n' +
+      ' *     Channel（' + o.nCh + ' 个，升序）：' + oChTxt + '\n' +
+      ' *     target: ' + o.targetTotal + ' 行（有效值 ' + o.tValid + '；固定规则图表仅展示 S6 的 Target，S1–S5 Target 忽略）· sim: ' + o.simTotal + ' 行（有效值 ' + o.sValid + '）\n';
   }
   header += ' * 波段标记：CHLIST[].b / BANDS / ROWS[].mb（两波段公共行 mb=null，波段独有端口行标 C/L）\n' +
     ' * 由 tools/update-from-latest.cjs 自动生成（' + data.stamp + '）\n' +
@@ -727,13 +921,24 @@ async function verifyDemo(data) {
       }
     }
   }
-  /* 双波段模型接口：波段切换 / 端口联动 / 按波段取行 / 按信道索引取数 */
-  const portExp = {
-    C: { 'S1.IN.E': 'PORT-1-1-2SIG', 'S1.OUT.E': 'PORT-1-1-2A', 'S2.IN.P': 'PORT-1-50-M1D1', 'S5.OUT.P': 'PORT-1-50-M1D1' },
-    L: { 'S1.IN.E': 'PORT-1-1-1SIG', 'S1.OUT.E': 'PORT-1-1-1A', 'S2.IN.P': 'PORT-1-50-M33D33', 'S5.OUT.P': 'PORT-1-50-M33D33' }
-  };
+  /* 双波段模型接口：波段切换 / 端口联动 / 按 slot 取行 / 按信道索引取数
+   * 不固定具体槽位、端口与 OCH 名称：所有行按 NE + MO + name + leaf 全字段对齐，
+   * 校验按各波段实际数据行动态推导期望值（端口名取自 POS 与对应行数据，OSNR 元信息取自 OSNM，OCM 取实际网元 / 频点） */
   for (let bi = 0; bi < data.bandData.length; bi++) {
     const bd = data.bandData[bi];
+    /* 端口联动：POS 中 mask 为 P / E 或 OCH（an）的位置，portOf 应返回当前波段表格对应行中的真实端口名 */
+    for (let pi = 0; pi < mod.POS.length; pi++) {
+      const p = mod.POS[pi];
+      if (!p || !(p.mask === 'P' || p.mask === 'E' || p.an)) continue;
+      const pslot = p.an ? p.id : (p.mask === 'E' ? p.slot : p.ne + '.PORT.' + p.dir);
+      let prow = null;
+      for (let ri = 0; ri < bd.rows.length; ri++) {
+        if (bd.rows[ri].slot === pslot) { prow = bd.rows[ri]; break; }
+      }
+      if (!prow) continue;
+      const gotPort = mod.portOf(p.id, bd.band);
+      if (gotPort !== prow.nm) throw new Error('校验失败：portOf(' + p.id + ', ' + bd.band + ') 应为 ' + prow.nm + '，实际 ' + gotPort);
+    }
     for (let lc = 0; lc < bd.nCh; lc++) {
       const f = bd.channels[lc], ci = mod.chiOf(f);
       if (ci < 0) throw new Error('校验失败：chiOf 无法识别信道 ' + f);
@@ -742,45 +947,93 @@ async function verifyDemo(data) {
       if (mod.curBand() !== bd.band || mod.curCh().f !== f || mod.chi() !== ci) throw new Error('校验失败：切换 ' + bd.band + ' / ' + f + ' 后状态错误');
       const expLabel = 'OCH ' + (f / 1e6).toFixed(2) + ' ' + bd.band;
       if (mod.chLabel() !== expLabel) throw new Error('校验失败：chLabel 应为 ' + expLabel + '，实际 ' + mod.chLabel());
-      const pe = portExp[bd.band], ob = bd.band === 'C' ? 'L' : 'C', poe = portExp[ob];
-      for (const pid in pe) {
-        if (!Object.prototype.hasOwnProperty.call(pe, pid)) continue;
-        if (mod.portOf(pid, bd.band) !== pe[pid]) throw new Error('校验失败：portOf(' + pid + ', ' + bd.band + ') 应为 ' + pe[pid] + '，实际 ' + mod.portOf(pid, bd.band));
-        if (mod.portOf(pid, ob) !== poe[pid]) throw new Error('校验失败：portOf(' + pid + ', ' + ob + ') 应为 ' + poe[pid] + '，实际 ' + mod.portOf(pid, ob));
-      }
       if (mod.chLabel(mod.CHLIST[ci]) !== expLabel) throw new Error('校验失败：CHLIST 信道标签应为 ' + expLabel);
-      const s1rid = mod.ridx('S1.SIG.IN', bd.band);
-      if (s1rid < 0 || mod.ROWS[s1rid].mb !== bd.band) throw new Error('校验失败：' + bd.band + ' Band ridx(S1.SIG.IN) 未命中波段独有行');
-      const bdS1 = bd.rows.filter(function (r) { return r.slot === 'S1.SIG.IN'; })[0];
-      if (!bdS1) throw new Error('校验失败：' + bd.band + ' Band 缺少 S1.SIG.IN 行');
-      /* 公共 OCH 行取自合并后的 data.rows（tVals 按全局信道索引 ci），svAt 按波段取行读 DB.rows[ci] */
-      const bdOch = data.rows.filter(function (r) { return r.slot === 'S1.OCH'; })[0];
-      if (!bdOch) throw new Error('校验失败：缺少 S1.OCH 行');
-      for (let k = 0; k < 9; k++) {
-        if (!checkVal(mod.sv('tg', 'S1.SIG.IN', k), numOrNull(bdS1.tVals[lc][k]))) throw new Error('校验失败：sv ' + bd.band + ' S1.SIG.IN target[' + k + '] 与原始表不一致');
-        if (!checkVal(mod.sv('sm', 'S1.SIG.IN', k), numOrNull(bdS1.sVals[lc][k]))) throw new Error('校验失败：sv ' + bd.band + ' S1.SIG.IN sim[' + k + '] 与原始表不一致');
-        if (!checkVal(mod.svAt('tg', ci, 'S1.SIG.IN', k), numOrNull(bdS1.tVals[lc][k]))) throw new Error('校验失败：svAt ' + bd.band + ' S1.SIG.IN target[' + k + '] 与原始表不一致');
-        if (!checkVal(mod.svAt('sm', ci, 'S1.SIG.IN', k), numOrNull(bdS1.sVals[lc][k]))) throw new Error('校验失败：svAt ' + bd.band + ' S1.SIG.IN sim[' + k + '] 与原始表不一致');
-        if (!checkVal(mod.svAt('tg', ci, 'S1.OCH', k), numOrNull(bdOch.tVals[ci][k]))) throw new Error('校验失败：svAt ' + bd.band + ' S1.OCH target[' + k + '] 与原始表不一致');
-        if (!checkVal(mod.svAt('sm', ci, 'S1.OCH', k), numOrNull(bdOch.sVals[ci][k]))) throw new Error('校验失败：svAt ' + bd.band + ' S1.OCH sim[' + k + '] 与原始表不一致');
+      /* 逐行按 slot + band 校验（公共行与波段独有行均覆盖）：
+       * ridx 命中的行须与原始行一致（含真实名称：OCH 名称 C/L 可能不同，名称不同时已按波段拆分并标 mb）；
+       * sv / svAt / rv / rvAt 读取结果均须与当前波段原始表该行数值一致 */
+      for (let ri = 0; ri < bd.rows.length; ri++) {
+        const br = bd.rows[ri];
+        if (!br.slot) continue;
+        const rid = mod.ridx(br.slot, bd.band);
+        const mRow = rid >= 0 ? mod.ROWS[rid] : null;
+        if (!mRow || mRow.slot !== br.slot || mRow.ne !== br.ne || mRow.mo !== br.mo || mRow.mt !== br.mt || mRow.nm !== br.nm ||
+            (mRow.mb && mRow.mb !== bd.band)) {
+          throw new Error('校验失败：' + bd.band + ' Band ridx(' + br.slot + ') 未命中 ' + br.ne + ' ' + br.nm + ' ' + br.mt);
+        }
+        for (let k = 0; k < 9; k++) {
+          const tv = numOrNull(br.tVals[lc][k]), svv = numOrNull(br.sVals[lc][k]);
+          if (!checkVal(mod.sv('tg', br.slot, k), tv)) throw new Error('校验失败：sv ' + bd.band + ' ' + br.slot + ' target[' + k + '] 与原始表不一致');
+          if (!checkVal(mod.sv('sm', br.slot, k), svv)) throw new Error('校验失败：sv ' + bd.band + ' ' + br.slot + ' sim[' + k + '] 与原始表不一致');
+          if (!checkVal(mod.svAt('tg', ci, br.slot, k), tv)) throw new Error('校验失败：svAt ' + bd.band + ' ' + br.slot + ' target[' + k + '] 与原始表不一致');
+          if (!checkVal(mod.svAt('sm', ci, br.slot, k), svv)) throw new Error('校验失败：svAt ' + bd.band + ' ' + br.slot + ' sim[' + k + '] 与原始表不一致');
+          if (!checkVal(mod.rv('tg', rid, k), tv)) throw new Error('校验失败：rv ' + bd.band + ' ' + br.slot + ' target[' + k + '] 与原始表不一致');
+          if (!checkVal(mod.rv('sm', rid, k), svv)) throw new Error('校验失败：rv ' + bd.band + ' ' + br.slot + ' sim[' + k + '] 与原始表不一致');
+          if (!checkVal(mod.rvAt('tg', ci, rid, k), tv)) throw new Error('校验失败：rvAt ' + bd.band + ' ' + br.slot + ' target[' + k + '] 与原始表不一致');
+          if (!checkVal(mod.rvAt('sm', ci, rid, k), svv)) throw new Error('校验失败：rvAt ' + bd.band + ' ' + br.slot + ' sim[' + k + '] 与原始表不一致');
+        }
       }
-      const orid = mod.ridx('OSNR');
-      const bdOsnr = bd.rows.filter(function (r) { return r.mt === 'OSNR'; })[0];
-      if (orid < 0 || !bdOsnr) throw new Error('校验失败：缺少 OSNR 行');
-      for (let k = 0; k < 9; k++) {
-        if (!checkVal(mod.rv('tg', orid, k), numOrNull(bdOsnr.tVals[lc][k]))) throw new Error('校验失败：rv ' + bd.band + ' OSNR target[' + k + '] 与原始表不一致');
-        if (!checkVal(mod.rv('sm', orid, k), numOrNull(bdOsnr.sVals[lc][k]))) throw new Error('校验失败：rv ' + bd.band + ' OSNR sim[' + k + '] 与原始表不一致');
+      /* OCM：从当前信道实际存在的网元 / 频点中动态取一项校验 ov / ovAt（频点键为 kHz 级数字，如 186150） */
+      const tom = bd.tOcm[lc], som = bd.sOcm[lc];
+      const firstNe = tom && tom.keys ? tom.keys().next() : { done: true };
+      if (!firstNe.done) {
+        const ne = firstNe.value, tm = tom.get(ne), sm = som ? som.get(ne) : null;
+        const firstF = tm && tm.keys ? tm.keys().next() : { done: true };
+        if (!firstF.done) {
+          const freq = firstF.value;
+          const tvA = tm.get(freq), svA = sm ? sm.get(freq) : null;
+          for (let k = 0; k < 9; k++) {
+            const tv = numOrNull(tvA ? tvA[k] : null), svv = numOrNull(svA ? svA[k] : null);
+            if (!checkVal(mod.ov('tg', ne, freq, k), tv)) throw new Error('校验失败：ov ' + bd.band + ' ' + ne + '@' + freq + ' target[' + k + '] 与原始表不一致');
+            if (!checkVal(mod.ov('sm', ne, freq, k), svv)) throw new Error('校验失败：ov ' + bd.band + ' ' + ne + '@' + freq + ' sim[' + k + '] 与原始表不一致');
+            if (!checkVal(mod.ovAt('tg', ci, ne, freq, k), tv)) throw new Error('校验失败：ovAt ' + bd.band + ' ' + ne + '@' + freq + ' target[' + k + ']');
+            if (!checkVal(mod.ovAt('sm', ci, ne, freq, k), svv)) throw new Error('校验失败：ovAt ' + bd.band + ' ' + ne + '@' + freq + ' sim[' + k + ']');
+          }
+        }
       }
-      /* OCM map 的频点键为 kHz 级数字（如 186150） */
-      const sm2 = bd.tOcm[lc].get('S2'), ocmExp = sm2 && sm2.get(186150) ? numOrNull(sm2.get(186150)[3]) : null;
-      if (!checkVal(mod.ov('tg', 'S2', 186150, 3), ocmExp)) throw new Error('校验失败：ov ' + bd.band + ' S2@186150[3] 与原始表不一致');
-      for (let k = 0; k < 9; k++) {
-        if (!checkVal(mod.rvAt('tg', ci, orid, k), numOrNull(data.rows[orid].tVals[ci][k]))) throw new Error('校验失败：rvAt ' + bd.band + ' OSNR target[' + k + ']');
-      }
-      if (!checkVal(mod.ovAt('tg', ci, 'S2', 186150, 3), ocmExp)) throw new Error('校验失败：ovAt ' + bd.band + ' S2@186150[3]');
     }
     const chs = mod.chansOf(bd.band).map(function (c) { return c.f; }).join(',');
     if (chs !== bd.channels.join(',')) throw new Error('校验失败：chansOf(' + bd.band + ') 应为 ' + bd.channels.join(','));
+  }
+  if (!mod.DB.osnr || !mod.DB.osnr.ch) throw new Error('校验失败：DB.osnr 缺失');
+  const oExp = data.osnr;
+  const oChs = oExp ? oExp.channels : [];
+  if (!mod.OSNRCH || mod.OSNRCH.length !== oChs.length) throw new Error('校验失败：OSNRCH 长度不一致');
+  if (mod.DB.osnr.ch.length !== oChs.length) throw new Error('校验失败：DB.osnr.ch 长度不一致');
+  for (let ci = 0; ci < oChs.length; ci++) {
+    if (mod.OSNRCH[ci] !== oChs[ci]) throw new Error('校验失败：OSNRCH[' + ci + '] 频率不一致');
+    if (mod.DB.osnr.ch[ci] !== oChs[ci]) throw new Error('校验失败：DB.osnr.ch[' + ci + '] 频率不一致');
+  }
+  for (let si = 0; si < srcIds.length; si++) {
+    const sid = srcIds[si];
+    const arr = mod.DB.osnr[sid];
+    if (!arr || arr.length !== oChs.length) throw new Error('校验失败：DB.osnr.' + sid + ' 信道数错误');
+    for (let ci = 0; ci < oChs.length; ci++) {
+      const chMap = arr[ci];
+      if (!chMap) throw new Error('校验失败：DB.osnr.' + sid + '[' + ci + '] 缺失');
+      const srcVals = si === 0 ? (oExp ? oExp.tVals : null) : (oExp ? oExp.sVals : null);
+      for (let ni = 0; ni < NES.length; ni++) {
+        const ne = NES[ni], got = chMap[ne];
+        if (!got || got.length !== 9) throw new Error('校验失败：DB.osnr.' + sid + '[' + ci + '].' + ne + ' 长度错误');
+        for (let k = 0; k < 9; k++) {
+          const expect = srcVals ? numOrNull(srcVals[ci][ni][k]) : null;
+          if (!checkVal(got[k], expect)) throw new Error('校验失败：DB.osnr.' + sid + ' CH ' + oChs[ci] + ' ' + ne + '[' + k + ']');
+          if (!checkVal(mod.osvAt(sid, ci, ni, k), expect)) throw new Error('校验失败：osvAt ' + sid + ' CH ' + oChs[ci] + ' ' + ne + '[' + k + ']');
+          if (!checkVal(mod.osvAt(sid, ci, ne, k), expect)) throw new Error('校验失败：osvAt(ne) ' + sid + ' CH ' + oChs[ci] + ' ' + ne + '[' + k + ']');
+        }
+      }
+    }
+  }
+  /* OSNM：各波段 / 网元 OSNR 真实端口元信息（MO / 端口名 / metric）须与 OSNR 源表一致 */
+  if (data.osnr && data.osnr.meta) {
+    for (const bd of Object.keys(data.osnr.meta)) {
+      for (let ni = 0; ni < NES.length; ni++) {
+        const ne = NES[ni], exp = data.osnr.meta[bd][ne] || null, got = mod.osnrMeta(bd, ne);
+        if (!exp && !got) continue;
+        if (!exp || !got || got.mo !== exp.mo || got.nm !== exp.nm || got.mt !== exp.mt) {
+          throw new Error('校验失败：osnrMeta(' + bd + ', ' + ne + ') 应为 ' + JSON.stringify(exp) + '，实际 ' + JSON.stringify(got));
+        }
+      }
+    }
   }
   mod.setBandCh(data.bands[0].band, data.bands[0].channels[0]);
   return mod;
@@ -796,7 +1049,28 @@ function stampNow() {
     pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds());
 }
 
-/* 按文件名中的 cband / lband 标记区分双波段表格；同波段多份取最新加入的一份 */
+/* 判断工作簿是否仅含 OSNR 行（如 case2-*-osnr-error-time.xlsx）：
+ * 所有数据行（首列 S1–S6）的 leaf / metric 均为 OSNR 且无 OCM 行 → 作为 OSNR λ 数据源，而非 C/L 全量采样表 */
+function isOsnrOnlyWorkbook(wb) {
+  const sh = pickSheet(wb.sheets, 'target');
+  if (!sh) return false;
+  let n = 0;
+  for (let r = 0; r < sh.rows.length; r++) {
+    const row = sh.rows[r];
+    if (!row) continue;
+    const ne = cell(row[0]), mo = cell(row[1]);
+    if (NES.indexOf(ne) < 0 || mo === 'MO / object') continue;
+    n++;
+    if (mo === 'OCM' || cell(row[3]) !== 'OSNR') return false;
+  }
+  return n > 0;
+}
+
+/* 按文件名中的 cband / lband / osnr 标记 + 表内容区分表格：
+ *  - 全量 C / L 波段表（含 OCM / 非 OSNR 行）：同波段多份取最新加入的一份
+ *  - 仅 OSNR 行的波段表（如 case2-cband-osnr-error-time.xlsx）：按波段各自取最新，供 OSNR λ 图合并使用
+ *  - 无波段标记但文件名含 osnr 的全局 OSNR 表：取最新一份
+ */
 function pickBandFiles() {
   if (!fs.existsSync(LATEST_DIR)) {
     fs.mkdirSync(LATEST_DIR, { recursive: true });
@@ -811,23 +1085,41 @@ function pickBandFiles() {
     })
     .sort(function (a, b) { return b.mtime - a.mtime; });
   if (!files.length) throw new Error('src/data/latest 下没有 .xlsx 文件，请先放入采样表');
-  const picks = {}, ignored = [];
+  const picks = { C: null, L: null, osnrBand: { C: null, L: null }, osnrAll: null };
+  const ignored = [];
   for (let i = 0; i < files.length; i++) {
     const f = files[i], nm = f.name;
-    let band = null;
-    if (/cband/i.test(nm)) band = 'C';
-    else if (/lband/i.test(nm)) band = 'L';
-    if (!band) { ignored.push(nm + '（文件名缺少 cband / lband 标记）'); continue; }
-    if (picks[band]) { ignored.push(nm + '（同波段已有更新的 ' + picks[band].name + '）'); continue; }
-    picks[band] = f;
+    const isC = /cband/i.test(nm), isL = /lband/i.test(nm), isOsnr = /osnr/i.test(nm);
+    if (!isC && !isL) {
+      if (!isOsnr) { ignored.push(nm + '（文件名缺少 cband / lband / osnr 标记）'); continue; }
+      if (picks.osnrAll) { ignored.push(nm + '（已有更新的 ' + picks.osnrAll.name + '）'); continue; }
+      picks.osnrAll = f;
+      continue;
+    }
+    const band = isC ? 'C' : 'L';
+    let wb;
+    try {
+      wb = readXlsx(f.path);
+    } catch (e) {
+      ignored.push(nm + '（无法读取：' + (e && e.message ? e.message : e) + '）');
+      continue;
+    }
+    if (isOsnrOnlyWorkbook(wb)) {
+      if (picks.osnrBand[band]) { ignored.push(nm + '（' + band + ' Band 已有更新的 OSNR 表 ' + picks.osnrBand[band].name + '）'); continue; }
+      picks.osnrBand[band] = f;
+    } else {
+      if (picks[band]) { ignored.push(nm + '（同波段已有更新的 ' + picks[band].name + '）'); continue; }
+      picks[band] = f;
+    }
   }
   if (ignored.length) {
     console.log('  忽略：');
     for (let i = 0; i < ignored.length; i++) console.log('       ' + ignored[i]);
   }
-  if (!picks.C && !picks.L) throw new Error('src/data/latest 中未找到文件名含 cband / lband 标记的表格');
-  if (!picks.C) console.log('  [提示] 未找到 C Band 表格（文件名需含 cband），仅生成 L Band 数据');
-  if (!picks.L) console.log('  [提示] 未找到 L Band 表格（文件名需含 lband），仅生成 C Band 数据');
+  if (!picks.C && !picks.L) throw new Error('src/data/latest 中未找到可用的 cband / lband 全量采样表');
+  if (!picks.C) console.log('  [提示] 未找到 C Band 全量表格（文件名需含 cband），仅生成 L Band 数据');
+  if (!picks.L) console.log('  [提示] 未找到 L Band 全量表格（文件名需含 lband），仅生成 C Band 数据');
+  if (!picks.osnrBand.C && !picks.osnrBand.L && !picks.osnrAll) console.log('  [提示] 未找到 OSNR 表格（文件名需含 osnr 或 cband/lband 的仅 OSNR 表），OSNR λ 图无数据');
   return picks;
 }
 
@@ -871,12 +1163,52 @@ async function main() {
     bandDatas.push(bd);
   }
 
-  const data = combineBandData(bandDatas, stamp);
+  let osnrData = null;
+  if (picks.osnrBand.C || picks.osnrBand.L || picks.osnrAll) {
+    const osnrCache = new Map();
+    const osnrOf = function (file) {
+      if (!osnrCache.has(file.path)) osnrCache.set(file.path, readOsnrFile(file));
+      return osnrCache.get(file.path);
+    };
+    const parts = [], order = ['C', 'L'];
+    for (let bi = 0; bi < order.length; bi++) {
+      const band = order[bi], fb = picks.osnrBand[band], fa = picks.osnrAll;
+      let part = fb ? { band: band, file: fb, data: osnrOf(fb) } : null;
+      if (fa) {
+        if (part && fa.mtime < part.file.mtime) {
+          console.log('  [提示] OSNR 全局表 ' + fa.name + ' 早于 ' + band + ' Band OSNR 表 ' + fb.name + '，' + band + ' Band 采用较新的 ' + fb.name);
+        } else {
+          const da = osnrOf(fa);
+          if (da.channels.some(function (f) { return bandOfFreq(f) === band; })) part = { band: band, file: fa, data: da };
+        }
+      }
+      if (part) parts.push(part);
+    }
+    osnrData = mergeOsnrParts(parts);
+    const usedInfo = [];
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      let hit = null;
+      for (let j = 0; j < usedInfo.length; j++) if (usedInfo[j].data === p.data) hit = usedInfo[j];
+      if (!hit) { hit = { data: p.data, bands: [] }; usedInfo.push(hit); }
+      if (hit.bands.indexOf(p.band) < 0) hit.bands.push(p.band);
+    }
+    for (let i = 0; i < usedInfo.length; i++) {
+      const u = usedInfo[i];
+      console.log('  [OSNR] 使用表格：' + u.data.fileName + '（' + u.bands.join(' + ') + ' Band）');
+      console.log('  工作表：' + u.data.sheetInfo);
+    }
+    console.log('  OSNR 信道频率（' + osnrData.nCh + '，升序）：' + osnrData.channels.map(function (f) { return f + ' (' + (f / 1e6).toFixed(2) + ' THz)'; }).join(', '));
+    console.log('  OSNR 解析结果：target ' + osnrData.targetTotal + ' 行（有效值 ' + osnrData.tValid + '）· sim ' + osnrData.simTotal + ' 行（有效值 ' + osnrData.sValid + '）');
+    if (osnrData.tNonS6 > 0) console.log('  [提示] OSNR target 表中 S1–S5 存在非空值（' + osnrData.tNonS6 + ' 个），按固定规则图表仅展示 S6 的 Target 值，S1–S5 Target 已忽略');
+  }
+  const data = combineBandData(bandDatas, stamp, osnrData);
   const nShared = data.rows.filter(function (r) { return !r.mb; }).length;
   const nC = data.rows.filter(function (r) { return r.mb === 'C'; }).length;
   const nL = data.rows.filter(function (r) { return r.mb === 'L'; }).length;
   console.log('  汇总：' + data.nCh + ' 个信道（' + data.bands.map(function (b) { return b.band + ' ' + b.nCh; }).join(' + ') + '）· ROWS ' + data.rows.length +
     ' 行（公共 ' + nShared + ' + C 独有 ' + nC + ' + L 独有 ' + nL + '）× ' + data.nCh + ' 信道逐行数据');
+  if (osnrData) console.log('  OSNR：' + osnrData.nCh + ' 个信道 × ' + NES.length + ' 个网元（S1–S6）× 9 KEY');
 
   const oldText = fs.readFileSync(DEMO_JS, 'utf8');
   const newText = renderDemoFile(oldText, data);
@@ -888,7 +1220,7 @@ async function main() {
     fs.writeFileSync(DEMO_JS, oldText, 'utf8');
     throw e;
   }
-  console.log('✔ 已更新 src/data/demo.js（ROWS / CHS / CHLIST / BANDS / OT / O8 / DBV=' + data.dbv + '）');
+  console.log('✔ 已更新 src/data/demo.js（ROWS / CHS / CHLIST / BANDS / OT / O8 / OSCH / OST / OSS / OSNM / DBV=' + data.dbv + '）');
 
   if (noBuild) {
     console.log('已跳过构建（--no-build）');

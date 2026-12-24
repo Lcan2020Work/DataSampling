@@ -2,10 +2,20 @@
 import { S } from './state.js';
 import { hsl, h2h, clamp, rgba } from './util.js';
 
-export const THUE = { PORT: 199, C: 152, L: 262 };
+export const THUE = { PORT: 199, C: 45, L: 262 };
 export const FIX = { tg: { light: '#0026c8', dark: '#4d7dff' }, sm: { light: '#d97706', dark: '#fbbf24' } };
+/* 类型 / 波段主色：Port 紫 · C-Band 暖金黄（与 Sim 橙黄相近但可区分）· L-Band Coherent 天蓝（比 Target 蓝更青亮） */
+export const TCOL = {
+  light: { PORT: '#7a5af8', C: '#c89600', L: '#00a2e8' },
+  dark: { PORT: '#b3a0ff', C: '#ffd94a', L: '#5cd6ff' }
+};
 
-export function tc(T) { if (S.cols[T]) return S.cols[T]; return S.theme === 'light' ? hsl(THUE[T], 72, 36) : hsl(THUE[T], 85, 68); }
+export function tc(T) {
+  if (S.cols[T]) return S.cols[T];
+  var m = TCOL[S.theme === 'light' ? 'light' : 'dark'];
+  if (m && m[T]) return m[T];
+  return S.theme === 'light' ? hsl(THUE[T], 72, 36) : hsl(THUE[T], 85, 68);
+}
 export const OLSC = { tg: { light: '#2f7bff', dark: '#7cc0ff' }, sm: { light: '#f5b301', dark: '#ffe066' } };
 export function olsCol(kind) { var k = (kind === 'sim' || kind === 'sm') ? 'sm' : 'tg'; if (S.cols['ols_' + k]) return S.cols['ols_' + k]; return OLSC[k][S.theme === 'light' ? 'light' : 'dark']; }
 export const GAC = { g: { light: '#c026d3', dark: '#f0abfc' }, a: { light: '#0d9488', dark: '#5eead4' } };

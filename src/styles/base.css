@@ -20,6 +20,7 @@ body[data-theme=dark] {
   --gr: #2ee6a6;
   --lm: #b6f24a;
   --am: #ffb020;
+  --gd: #ffd94a;
   --rd: #ff6b86;
   --cy: #3ddcff;
   --vi: #a08bff;
@@ -49,6 +50,7 @@ body[data-theme=light] {
   --gr: #0a8f5f;
   --lm: #4d7c0f;
   --am: #b45309;
+  --gd: #c89600;
   --rd: #c62828;
   --cy: #0e7490;
   --vi: #6d28d9;

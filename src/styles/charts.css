@@ -366,6 +366,54 @@ body[data-theme=dark] .lgd.gac[data-g=a].on i {
   background: #04231f !important
 }
 
+/* LINK Multi 多线配色图例按钮：三色渐变图标（L 蓝 / C 金 / Port 紫），开启时金色描边强调 */
+.lgd.multc i {
+  background: linear-gradient(135deg, #00a2e8 0 34%, #c89600 34% 67%, #7a5af8 67% 100%) !important
+}
+
+body[data-theme=dark] .lgd.multc i {
+  background: linear-gradient(135deg, #5cd6ff 0 34%, #ffd94a 34% 67%, #b3a0ff 67% 100%) !important
+}
+
+.lgd.multc.hot,
+.lgd.multc.on {
+  border-color: var(--am);
+  box-shadow: 0 0 0 2px rgba(200, 150, 0, .32)
+}
+
+body[data-theme=dark] .lgd.multc.hot,
+body[data-theme=dark] .lgd.multc.on {
+  box-shadow: 0 0 0 2px rgba(255, 217, 74, .35)
+}
+
+/* OSNR 全信道图折线开关：线段图标（默认关闭 = 仅圆点），开启时青色描边强调 */
+.lgd.lnc i {
+  width: 14px;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor !important;
+  opacity: .45
+}
+
+.lgd.lnc.on i {
+  opacity: 1
+}
+
+.lgd.lnc.on {
+  color: var(--tx);
+  border-color: var(--cy);
+  background: rgba(61, 220, 255, .14);
+  box-shadow: 0 0 0 2px rgba(61, 220, 255, .32)
+}
+
+/* 11c 网元内部信道排列切换（纵向排列 / 横向排列）：选中项青色强调 */
+.lgd.lamc.on {
+  color: var(--tx);
+  border-color: var(--cy);
+  background: rgba(61, 220, 255, .14);
+  box-shadow: 0 0 0 2px rgba(61, 220, 255, .32)
+}
+
 .rmp {
   display: inline-flex;
   align-items: center;
@@ -525,6 +573,12 @@ body[data-theme=dark] .lgd.gac[data-g=a].on i {
   display: none;
   max-width: 390px;
   line-height: 1.6
+}
+
+.tiprow {
+  border-radius: 6px;
+  padding: 2px 6px;
+  margin: 0 -6px
 }
 
 .zs {

@@ -189,8 +189,8 @@ table.dt {
 }
 
 .tag.c {
-  color: var(--gr);
-  border-color: var(--gr)
+  color: var(--gd);
+  border-color: var(--gd)
 }
 
 .tag.l {
